@@ -1,0 +1,16 @@
+[Unit]
+Description=Microduck: stand up after power-on and after a fall
+After=robotd.service
+
+[Service]
+User=radxa
+ExecStart=/usr/bin/python3 -I /opt/robot/microduck-cdc/behavior/standup.py
+RuntimeDirectory=microduck-cdc
+# kept when the service restarts: it remembers that the duck already stood since power-on
+RuntimeDirectoryPreserve=yes
+StateDirectory=microduck-cdc
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
