@@ -15,6 +15,7 @@ from functools import partial
 from typing import Callable
 
 import mujoco
+import numpy as np
 
 _SERVOS_PER_BODY = {
     "trunk_base": 2,
@@ -39,6 +40,15 @@ class DuckProfile:
     # Extra grams per body. The trunk takes whatever is left to reach total_g.
     extra_g: dict[str, float] = field(default_factory=lambda: {"jaw_soft": 3.0})
     trunk_body: str = "trunk_base"
+    # The fan (and anything else the stock head does not have), as one point.
+    # Position is measured from the stock head's centre of mass with the head
+    # level. The Raspberry Pi board sits about 27 mm in front of that point.
+    # 22 g is the value chosen for our duck (fan, 15-30 g). The position is an
+    # estimate, not a measurement.
+    head_load_g: float = 22.0
+    head_load_forward_mm: float = 25.0
+    head_load_up_mm: float = 10.0
+    head_body: str = "jaw_soft"
     # Shift of the trunk centre of mass, in metres, trunk frame (x forward, z up).
     trunk_com_offset_m: tuple[float, float, float] = (0.0, 0.0, 0.0)
 
@@ -53,9 +63,32 @@ class DuckProfile:
 CDC_DUCK = DuckProfile()
 
 
+def _add_point_mass(body: mujoco.MjsBody, mass: float, position: np.ndarray) -> None:
+    """Add a point mass at ``position`` (body frame, metres)."""
+    old_mass, old_com = body.mass, np.array(body.ipos)
+    new_mass = old_mass + mass
+    new_com = (old_mass * old_com + mass * position) / new_mass
+
+    xx, yy, zz, xy, xz, yz = body.fullinertia
+    inertia = np.array([[xx, xy, xz], [xy, yy, yz], [xz, yz, zz]])
+    for m, at in ((old_mass, old_com), (mass, position)):
+        r = at - new_com
+        inertia += m * (r @ r * np.eye(3) - np.outer(r, r))
+
+    body.mass = new_mass
+    body.ipos = new_com
+    body.fullinertia = [
+        inertia[0, 0], inertia[1, 1], inertia[2, 2],
+        inertia[0, 1], inertia[0, 2], inertia[1, 2],
+    ]
+
+
 def apply_profile(spec: mujoco.MjSpec, profile: DuckProfile) -> mujoco.MjSpec:
-    """Set body masses from the profile. Inertia scales with mass; the centres
-    of mass stay where they are, apart from the optional trunk offset."""
+    """Set body masses from the profile.
+
+    Inertia scales with mass and the centres of mass stay where they are, apart
+    from the head load and the optional trunk offset.
+    """
     bodies = {body.name: body for body in spec.bodies if body.name != "world"}
     unknown = (set(profile.servos_per_body) | set(profile.extra_g)) - set(bodies)
     if unknown:
@@ -70,7 +103,7 @@ def apply_profile(spec: mujoco.MjSpec, profile: DuckProfile) -> mujoco.MjSpec:
         + profile.extra_g.get(name, 0.0)
         for name, body in bodies.items()
     }
-    new_g[profile.trunk_body] += profile.total_g - sum(new_g.values())
+    new_g[profile.trunk_body] += profile.total_g - sum(new_g.values()) - profile.head_load_g
     if min(new_g.values()) <= 0.0:
         raise ValueError(f"Profile gives a body with no mass: {new_g}")
 
@@ -81,6 +114,11 @@ def apply_profile(spec: mujoco.MjSpec, profile: DuckProfile) -> mujoco.MjSpec:
         # NaN or zero, so scaling both is safe.
         body.fullinertia = body.fullinertia * ratio
         body.inertia = body.inertia * ratio
+    if profile.head_load_g > 0.0:
+        head = bodies[profile.head_body]
+        # In the head's own frame x points up and z points backwards.
+        offset = np.array([profile.head_load_up_mm, 0.0, -profile.head_load_forward_mm]) / 1e3
+        _add_point_mass(head, profile.head_load_g / 1e3, np.array(head.ipos) + offset)
     trunk = bodies[profile.trunk_body]
     trunk.ipos = trunk.ipos + profile.trunk_com_offset_m
     return spec

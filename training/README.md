@@ -28,6 +28,11 @@ Tasks:
 
 Policies have 61 observations, 14 actions and run at 50 Hz.
 
+Two scripts:
+
+- `scripts/eval_standup.py`: how often a policy gets up, per starting pose.
+- `scripts/live_view.py`: watch a run in the browser while it trains.
+
 ## Use
 
 Needs Linux, an NVIDIA GPU and [uv](https://docs.astral.sh/uv/).
@@ -42,6 +47,14 @@ uv run --frozen train Mjlab-StandUp-Flat-Backlash-MicroDuck-HD1910 \
 
 # Full training: 15000 iterations
 uv run --frozen train Mjlab-StandUp-Flat-Backlash-MicroDuck-HD1910 --env.scene.num-envs 4096
+```
+
+To start from Pollen's stand-up policy instead of from zero, put `model_9750.pt` from
+`bundles/microduck_stand/69u48n8l_9750` of the `pollen-robotics/microduck-training` Hugging Face
+repository in `logs/rsl_rl/microduck_hd1910_standup_backlash/pollen_alpha_stand/` and add:
+
+```bash
+  --agent.resume True --agent.load-run pollen_alpha_stand --agent.load-checkpoint model_9750.pt
 ```
 
 Logs and checkpoints go to `logs/rsl_rl/`, which git ignores.

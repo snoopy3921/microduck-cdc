@@ -1,5 +1,7 @@
 """HD-1910 stand-up tasks: servos, masses, starting poses, and no side effects."""
 
+from dataclasses import replace
+
 import mujoco
 import numpy as np
 import pytest
@@ -9,7 +11,7 @@ from mjlab.tasks.registry import load_env_cfg, load_rl_cfg
 
 from mjlab_microduck.actuator.feetech_backlash_bam import FeetechBacklashBamActuator
 from mjlab_microduck.actuator.feetech_bam import FeetechBamActuator
-from mjlab_microduck.robot.cdc_duck_profile import CDC_DUCK
+from mjlab_microduck.robot.cdc_duck_profile import CDC_DUCK, with_profile
 from mjlab_microduck.tasks import microduck_hd1910_standup_env_cfg as standup
 
 FLAT = "Mjlab-StandUp-Flat-MicroDuck-HD1910"
@@ -42,13 +44,63 @@ def test_masses(task):
     model, stock = _model(task), _model(task.removesuffix("-HD1910"))
     assert stock.body_mass.sum() * 1e3 == pytest.approx(737.2, abs=0.1)
     assert model.body_mass.sum() * 1e3 == pytest.approx(822.0, abs=1e-3)
-    assert model.body("trunk_base").mass[0] * 1e3 == pytest.approx(216.0, abs=0.1)
-    assert model.body("jaw_soft").mass[0] * 1e3 == pytest.approx(188.766 + 10 + 3, abs=0.01)
-    np.testing.assert_allclose(model.body_ipos, stock.body_ipos, atol=1e-9)
-    ratio = model.body_mass[1:] / stock.body_mass[1:]
-    np.testing.assert_allclose(
-        model.body_inertia[1:], stock.body_inertia[1:] * ratio[:, None], rtol=1e-5
+    assert model.body("trunk_base").mass[0] * 1e3 == pytest.approx(
+        216.0 - CDC_DUCK.head_load_g, abs=0.1
     )
+    head_g = 188.766 + 10 + 3 + CDC_DUCK.head_load_g
+    assert model.body("jaw_soft").mass[0] * 1e3 == pytest.approx(head_g, abs=0.01)
+    # Apart from the head, centres of mass stay and inertia scales with mass.
+    rest = [i for i in range(1, model.nbody) if i != model.body("jaw_soft").id]
+    np.testing.assert_allclose(model.body_ipos[rest], stock.body_ipos[rest], atol=1e-9)
+    ratio = model.body_mass[rest] / stock.body_mass[rest]
+    np.testing.assert_allclose(
+        model.body_inertia[rest], stock.body_inertia[rest] * ratio[:, None], rtol=1e-5
+    )
+
+
+def test_head_load_matches_a_real_point_mass():
+    """The edited inertial must equal MuJoCo's own sum of head plus a point mass."""
+    base = _robot("Mjlab-StandUp-Flat-MicroDuck").spec_fn
+    plain = with_profile(base, replace(CDC_DUCK, head_load_g=0.0))().compile()
+    loaded = with_profile(base, CDC_DUCK)().compile()
+    head = plain.body("jaw_soft").id
+    shift = loaded.body_ipos[head] - plain.body_ipos[head]
+    share = CDC_DUCK.head_load_g / 1e3 / loaded.body_mass[head]
+    expected = np.array([CDC_DUCK.head_load_up_mm, 0, -CDC_DUCK.head_load_forward_mm]) / 1e3
+    np.testing.assert_allclose(shift, expected * share, atol=1e-8)
+
+    reduced = plain.body_mass[head] * CDC_DUCK.head_load_g / 1e3 / loaded.body_mass[head]
+    # Trace of the inertia grows by 2 * reduced mass * distance squared.
+    gain = loaded.body_inertia[head].sum() - plain.body_inertia[head].sum()
+    assert gain == pytest.approx(2 * reduced * expected @ expected, rel=1e-3)
+
+    # "Forward" must really move the duck's centre of mass forward.
+    coms = []
+    for model in (plain, loaded):
+        data = mujoco.MjData(model)
+        mujoco.mj_forward(model, data)
+        coms.append(data.subtree_com[0].copy())
+    assert coms[1][0] > coms[0][0] and coms[1][2] > coms[0][2]
+
+
+@needs_gpu
+def test_tumbled_start():
+    cfg = load_env_cfg(BACKLASH, play=True)
+    cfg.scene.num_envs = 256
+    cfg.events["set_ground_state"].params["tumbled_prob"] = 1.0
+    env = ManagerBasedRlEnv(cfg, device="cuda:0")
+    try:
+        env.reset(seed=1)
+        robot = env.scene["robot"]
+        up = -robot.data.projected_gravity_b[:, 2]
+        assert up.min() < -0.9 and up.max() > 0.9  # every orientation
+        servos = robot.find_joints(r"^(?!passive_).*")[0]
+        assert robot.data.joint_pos[:, servos].std(dim=0).min() > 0.1
+        limits = robot.data.joint_pos_limits[:, servos]
+        pos = robot.data.joint_pos[:, servos]
+        assert ((pos >= limits[..., 0]) & (pos <= limits[..., 1])).all()
+    finally:
+        env.close()
 
 
 def test_profile_has_15_servos():
@@ -63,7 +115,10 @@ def test_face_up_share(task):
     assert face_up[0] == 0.0 and face_up == sorted(face_up) and face_up[-1] == 0.5
     assert stages[-1]["step"] == 2500 * 24
     for stage in stages:
-        assert sum(stage["params"].values()) == pytest.approx(1.0)
+        mix = {k: v for k, v in stage["params"].items() if k != "tumbled_prob"}
+        assert sum(mix.values()) == pytest.approx(1.0)
+    tumbled = [s["params"]["tumbled_prob"] for s in stages]
+    assert tumbled == [0.0] * (len(stages) - 1) + [standup.TUMBLED_SHARE]
     play = load_env_cfg(task, play=True)
     assert play.events["set_ground_state"].params["face_up_prob"] == 0.5
 
