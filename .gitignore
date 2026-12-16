@@ -1,3 +1,6 @@
 ref/
 __pycache__/
 *.pyc
+
+# Local only: training logs, checkpoints, temporary files
+/_local/
