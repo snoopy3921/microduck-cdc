@@ -5,6 +5,12 @@
 A duck counts as standing if, during the whole last second of a 6 s episode,
 the trunk tilts less than 30 degrees and stays above 9 cm. No pushes, all
 commands at zero. Masses, battery voltage and friction vary as in training.
+
+Also prints, for the ducks that got up:
+  time    median seconds until the duck stands for good
+  shake   mean change of the servo targets per step in the last second (degrees)
+  torque  95th percentile of servo torque while getting up (Nm)
+With --push, each duck gets a sideways shove (m/s) at second 4.
 """
 
 import argparse
@@ -30,6 +36,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("checkpoints", nargs="+")
     parser.add_argument("--num-envs", type=int, default=512)
+    parser.add_argument("--push", type=float, default=0.0)
     parser.add_argument("--head-load-g", type=float, default=CDC_DUCK.head_load_g)
     parser.add_argument(
         "--head-load-forward-mm", type=float, default=CDC_DUCK.head_load_forward_mm
@@ -72,11 +79,31 @@ def main() -> None:
                 tilt = torch.rad2deg(torch.acos((-robot.data.projected_gravity_b[:, 2]).clamp(-1, 1)))
                 start = f"start tilt {tilt.min():.0f}-{tilt.max():.0f}"
                 standing = torch.ones(args.num_envs, dtype=torch.bool, device=env.device)
+                last_down = torch.zeros(args.num_envs, device=env.device)
+                shake, torques, previous = [], [], None
                 for step in range(steps):
-                    obs, *_ = wrapped.step(policy(obs))
+                    if args.push and step == round(4.0 / env.step_dt):
+                        velocity = robot.data.root_link_vel_w.clone()
+                        angle = 2 * torch.pi * torch.rand(args.num_envs, device=env.device)
+                        velocity[:, 0] += args.push * angle.cos()
+                        velocity[:, 1] += args.push * angle.sin()
+                        robot.write_root_link_velocity_to_sim(velocity)
+                    action = policy(obs)
+                    obs, *_ = wrapped.step(action)
+                    upright = -robot.data.projected_gravity_b[:, 2] > 0.866
+                    up_now = upright & (robot.data.root_link_pos_w[:, 2] > 0.09)
+                    last_down[~up_now] = step + 1
+                    if step < round(2.0 / env.step_dt):
+                        torques.append(robot.data.actuator_force.abs().flatten())
                     if step >= steps - last_second:
-                        upright = -robot.data.projected_gravity_b[:, 2] > 0.866
-                        standing &= upright & (robot.data.root_link_pos_w[:, 2] > 0.09)
+                        standing &= up_now
+                        shake.append((action - previous).abs().mean(dim=1))
+                    previous = action.clone()
+                seconds = last_down[standing].median() * env.step_dt
+                wobble = torch.rad2deg(torch.stack(shake).mean(dim=0)[standing].mean())
+                force = torch.cat(torques).float()
+                force = force[:: max(1, len(force) // 1_000_000)].quantile(0.95)
+                start += f", time {seconds:.2f}, shake {wobble:.2f}, torque {force:.2f}"
             result.append(f"{pose} {100 * standing.float().mean():.1f}% ({start})")
         print(f"RESULT {path.split('/')[-2]}/{path.split('/')[-1]}: " + ", ".join(result), flush=True)
     env.close()
