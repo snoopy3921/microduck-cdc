@@ -11,7 +11,8 @@ const SKILLS = [['crouch', 'Nhún người', 'crouch', 'Khoảng 3 giây'], ['id
   ['ground_pick', 'Cúi nhặt đồ', 'ground_pick', 'Cúi xuống, gắp bằng mỏ rồi đứng lên'],
   ['kick_left', 'Đá chân trái', 'kick_left', 'Chừa chỗ phía trước, vịt dễ mất thăng bằng'],
   ['kick_right', 'Đá chân phải', 'kick_right', 'Chừa chỗ phía trước, vịt dễ mất thăng bằng'],
-  ['roulade', 'Lộn nhào', 'roulade', 'Đặt trên sàn mềm, trống nửa mét phía trước']];
+  ['roulade', 'Lộn nhào', 'roulade', 'Đặt trên sàn mềm, trống nửa mét phía trước'],
+  ['headstand', 'Trồng cây chuối', 'headstand', 'Sàn mềm, trống nửa mét phía trước. Nhào lên đầu rồi giữ; hết giờ hoặc đổ thì walk tự đứng dậy']];
 const HIDDEN = ['getup', 'stand_test', 'roller_stand', 'sit_toggle'];        // đã nằm trong "Đứng dậy" / "Ngồi xuống", hoặc cần gắn bánh xe
 const FRESH_MS = 3000, WATCH_MS = 90000;
 

@@ -138,7 +138,11 @@
 # 12-27 17:45 roulade_y4b 8500 (teacher imitation std 0.5, resumed from y1 5999; sim roll+up 52-62 %, up at 1.08 s, tucks ankles/knees) (user: "nạp"). roulade_y3 was 2a0b7e3c0e4666b375659c605bc4dd08.
 # 12-27 23:00 roulade_y5n 10000 (neck on the servo-30 fit); y4b 8500 was a2611d98f0b42f78fc195efa4d9f13a4.
 # 12-27 23:55 roulade_y5n 12000 (straighter roll in the neck-30 sim); y5n 10000 was ab996bcaf73c2edb142898b50c11a965.
-"roulade" = "/opt/robot/microduck-cdc/models/9d5693131662aeb50fcfcb577062ab43/policy.onnx"   # y6 14000 again (12-28 04:00, user: "nạp lại y6 14000 t thử"); y6s 14999 = 3bd5add5572a9679bfdd719edb9292c4, y5n 12000 = 30d1c6195ee2dfa7d83fd88e8d14d5fb
+# 12-28 06:00 roulade_y9 17998 (y6s 14999 + starts like the walk stance: joints a few deg off HOME as in 41 real presses, 0-8 deg
+# forward lean, the walk policy last action in the obs, + a cost for not rolling by 0.4 s). Sim from walk-like starts: y6s 14999 82 %
+# roll+up (16 % no roll = the hesitation), y9 17998 100 %; with walk6r3 taking over at 1.45 s: 6/6 rolled, upright at 1.06 s.
+# Before it: y6 14000 = 9d5693131662aeb50fcfcb577062ab43 (user: "nó toàn ngập ngừng").
+"roulade" = "/opt/robot/microduck-cdc/models/c587ce34c1f19a1522c6cb73d9e60601/policy.onnx"
 "gain" = 5
 "action_scale" = 0.7
 "standing_action_scale" = 1.0
@@ -248,6 +252,24 @@ command = [0.0, 0.0, 0.0]
 unwind = [0.0, 0.0, 0.0]
 unwind_s = 0.0
 ["policy".skill.params]
+action_scale = 1.0
+gain_ratio = 1.0
+
+# 12-28 06:00 our headstand ("trồng cây chuối", user 12-28 night): from the walk stance it rolls onto the head (neck 42, head 34,
+# hips -20/+20, knees 40/-40, ankles 42/-42, trunk 196 deg, only the head on the floor) and balances with the legs. HSN 18749
+# (microduck_hd1910_headstand_env_cfg, from roulade_y9 15750, neck torque cost -20). Sim from walk-like starts, lag 10-40 ms:
+# on the head at 0.5 s, 99-100 % held the whole 11.5 s window, 0 % fell, neck/head servo 0.02 Nm mean while holding; when the
+# 10 s window closes walk6r3 takes over and is standing 1.2 s later. A fall before that: the legs go quiet (~4 deg off target).
+[["policy".skill]]
+name = "headstand"
+path = "/opt/robot/microduck-cdc/models/fa7ff1298df6a4314c7a3d29d73f94e9/policy.onnx"
+duration = 10.0
+chain = false
+command = [0.0, 0.0, 0.0]
+unwind = [0.0, 0.0, 0.0]
+unwind_s = 0.0
+["policy".skill.params]
+# Trained at servo P5 with no voltage compensation, like our roulade.
 action_scale = 1.0
 gain_ratio = 1.0
 
