@@ -11,6 +11,9 @@ import { Duck3D } from './duck3d.js';
 import { Config } from './config.js';
 import { Servos } from './servos.js';
 import { Action } from './action.js';
+import { Move } from './move.js';
+import { Diary } from './diary.js';
+import { Vosk } from './vosk.js';
 
 const STALE_MS = 3000;          // quá 3 giây không có dữ liệu mới: coi như mất liên lạc
 const CAMERA_RETRY_MS = 4000;
@@ -201,7 +204,7 @@ function Tiles({ st, live, cam, tof }) {
 
 // ---------------- trang ----------------
 
-const TABS = [['', 'Tổng quan'], ['action', 'Action'], ['servo', 'Servo'], ['config', 'Config']];         // [phần sau dấu # trên thanh địa chỉ, tên]
+const TABS = [['', 'Tổng quan'], ['move', 'Di chuyển'], ['action', 'Action'], ['servo', 'Servo'], ['diary', 'Nhật ký'], ['vosk', 'Vosk'], ['config', 'Config']];         // [phần sau dấu # trên thanh địa chỉ, tên]
 const tabNow = () => { const t = location.hash.replace(/^#\/?/, ''); return TABS.some(([id]) => id === t) ? t : ''; };
 
 function Login({ onDone }) {
@@ -253,7 +256,7 @@ function Overview({ onAuth }) {
         ${home && cam.state === 'playing' ? html`<button class="glass" onClick=${() => setFit(!fit)}>${fit ? 'Phủ kín' : 'Hiện trọn hình'}</button>` : null}
         <${StopButton} st=${st} open=${open} /></div>
     </header>
-    ${tab === 'config' ? html`<${Config} st=${st} live=${running} onAuth=${onAuth} />` : tab === 'action' ? html`<${Action} st=${st} live=${running} onAuth=${onAuth} />` : tab === 'servo' ? html`<${Servos} st=${st} live=${running} onAuth=${onAuth} />` : html`
+    ${tab === 'config' ? html`<${Config} st=${st} live=${running} onAuth=${onAuth} />` : tab === 'diary' ? html`<${Diary} onAuth=${onAuth} />` : tab === 'vosk' ? html`<${Vosk} onAuth=${onAuth} />` : tab === 'action' ? html`<${Action} st=${st} live=${running} onAuth=${onAuth} />` : tab === 'move' ? html`<${Move} st=${st} live=${running} />` : tab === 'servo' ? html`<${Servos} st=${st} live=${running} onAuth=${onAuth} />` : html`
       <${Pose} st=${st} live=${running} />
       ${tof.state === 'ready' ? html`<${TofGrid} tof=${tof} />` : null}
       <${Tiles} st=${st} live=${live} cam=${cam} tof=${tof} />`}

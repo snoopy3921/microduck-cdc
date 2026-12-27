@@ -41,7 +41,7 @@ from starlette.staticfiles import NotModifiedResponse, StaticFiles
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from .auth import COOKIE, REMEMBER_S, Auth, OriginGuard
-from . import cdc_config, helper, voice_bluetooth
+from . import cdc_config, cdc_diary, cdc_voice, helper, voice_bluetooth
 from .voice_components import VoiceComponents
 from .rpc import open_conn
 from .servo import boot_id, readonly_view
@@ -772,11 +772,80 @@ def build_app(*, auth, robotd, log, web_dir, duck, names=(), state_dir=None, dev
             change = {"key": body["key"], "value": body["value"]}
         except (ValueError, KeyError, TypeError):
             return JSONResponse({"ok": False, "error": "Yêu cầu không hợp lệ."}, status_code=400, headers=headers)
+        if change["key"] == "standup.now":
+            robotd.cancel_relax("bấm Đứng dậy")
         async with config_lock:
             result = await asyncio.to_thread(cdc_config.call, "set", change)
         (log.info if result.get("ok") else log.warn)(f"Config: {change['key']} = {change['value']}", cat="系统",
                                                      raw=result.get("error"), dedup=False)
         return JSONResponse(result, status_code=200 if result.get("ok") else 409, headers=headers)
+
+    async def api_vosk(request):
+        """Vosk tab. GET: duck-voice status. POST {action: config, config} | {action: say, text} | {action: brain, config}."""
+        headers = {"Cache-Control": "no-store"}
+        _, sess = session_of(request)
+        if not sess:
+            return JSONResponse({"ok": False, "error": "Hãy đăng nhập lại."}, status_code=401, headers=headers)
+        if request.method == "GET":
+            return JSONResponse(await asyncio.to_thread(cdc_voice.call, {"method": "status"}, 5), headers=headers)
+        if not origin_ok(request) or request.headers.get("x-csrf") != sess["csrf"]:
+            return JSONResponse({"ok": False, "error": "Trang đã cũ, hãy tải lại."}, status_code=403, headers=headers)
+        try:
+            body = json.loads(await limited_body(request, 8192))
+            req = {"config": lambda: {"method": "config.set", "config": body["config"]},
+                   "say": lambda: {"method": "say", "text": body["text"]},
+                   "brain": lambda: {"method": "brain.config", "config": body["config"]}}[body["action"]]()
+        except (ValueError, KeyError, TypeError, OverflowError):
+            return JSONResponse({"ok": False, "error": "Yêu cầu không hợp lệ."}, status_code=400, headers=headers)
+        result = await asyncio.to_thread(cdc_voice.call, req)
+        return JSONResponse(result, status_code=200 if result.get("ok") else 409, headers=headers)
+
+    async def vosk_ws(ws: WebSocket):
+        """Vosk tab live: relays duck-voice events (level, speech, text, wake, brain; pcm when ?audio=1) to the page."""
+        if not origin_ok(ws):
+            await ws.close(code=4403)
+            return
+        _, sess = session_of(ws)
+        await ws.accept()
+        if not sess:
+            await ws.close(code=4401)
+            return
+        audio = ws.query_params.get("audio") == "1"
+        try:
+            reader, writer = await asyncio.open_unix_connection(cdc_voice.SOCKET, limit=1 << 20)
+        except OSError:
+            await ws.send_text(json.dumps({"t": "error", "error": "Vịt chưa chạy duck-voice (deploy/voice.sh)."}))
+            await ws.close(code=1011)
+            return
+        writer.write(json.dumps({"method": "subscribe", "audio": audio}).encode() + b"\n")
+        await writer.drain()
+
+        async def pump():
+            while True:
+                line = await reader.readline()
+                if not line:
+                    break
+                await ws.send_text(line.decode())
+
+        task = asyncio.create_task(pump())
+        try:
+            while True:
+                await ws.receive_text()            # the page sends nothing useful; this notices it leaving
+        except (WebSocketDisconnect, RuntimeError):
+            pass
+        finally:
+            task.cancel()
+            writer.close()
+
+    async def api_diary(request):
+        """Nhật ký tab. No file: the list of diary files. ?file=NAME: that file's rows."""
+        headers = {"Cache-Control": "no-store"}
+        _, sess = session_of(request)
+        if not sess:
+            return JSONResponse({"ok": False, "error": "Hãy đăng nhập lại."}, status_code=401, headers=headers)
+        name = request.query_params.get("file")
+        result = await asyncio.to_thread(cdc_diary.read, name) if name else await asyncio.to_thread(cdc_diary.listing)
+        return JSONResponse(result, status_code=200 if result.get("ok") else 404, headers=headers)
 
     async def api_camera(request):
         return await sensor_read(request, "camera")
@@ -1529,6 +1598,8 @@ def build_app(*, auth, robotd, log, web_dir, duck, names=(), state_dir=None, dev
                         task.add_done_callback(cmd_tasks.discard)
                         continue
                     if name == "pad.op":
+                        if (msg.get("args") or {}).get("op") in ("stand", "sit", "skill"):
+                            robotd.cancel_relax("lệnh " + str((msg.get("args") or {}).get("op")))
                         task = asyncio.create_task(run_pad_op(cid, msg.get("args") or {}))
                         if args.get('op')=='mapping' and args.get('action')=='begin':
                             # Reserve on the event loop before another command
@@ -2067,6 +2138,8 @@ def build_app(*, auth, robotd, log, web_dir, duck, names=(), state_dir=None, dev
         Route("/api/diag", api_diag),
         Route("/api/profile", api_profile),
         Route("/api/config", api_config, methods=["GET", "POST"]),
+        Route("/api/diary", api_diary),
+        Route("/api/vosk", api_vosk, methods=["GET", "POST"]),
         Route("/api/camera", api_camera),
         Route("/api/tof", api_tof),
         Route("/api/sensors/power", api_sensor_power, methods=["POST"]),
@@ -2080,6 +2153,7 @@ def build_app(*, auth, robotd, log, web_dir, duck, names=(), state_dir=None, dev
         Route("/api/asr", api_asr, methods=["POST"]),
         WebSocketRoute("/media-ws", media_ws_proxy),
         WebSocketRoute("/ws", ws_endpoint),
+        WebSocketRoute("/ws-voice", vosk_ws),
         Mount("/", AppStatic(directory=str(web_dir), html=True)),
     ]
     app = Starlette(routes=routes, lifespan=lifespan)

@@ -77,7 +77,7 @@ export function Config({ st, live, onAuth }) {
       <${Switch} label="Kêu khi khởi động" on=${values['audio.greet']} disabled=${locked} onChange=${set('audio.greet', RESTART)} /><//>
 
     ${isOn(values.standup?.on) ? html`<h2>Đứng dậy</h2>
-    <${Row} label="Tự đứng dậy" note=${`Khi bật nguồn và mỗi khi ngã. ${values.standup.on ? values.standup.says || '' : 'Đang tắt'}`} ...${row('standup')}>
+    <${Row} label="Tự đứng dậy" note=${`Khi bật nguồn. Đã đứng rồi thì ngã vẫn tự dậy. ${values.standup.on ? values.standup.says || '' : 'Đang tắt'}`} ...${row('standup')}>
       <${Switch} label="Tự đứng dậy" on=${values.standup.on} disabled=${!!busy} onChange=${set('standup', 'Đang đổi…')} /><//>` : null}
 
     <h2>An toàn</h2>

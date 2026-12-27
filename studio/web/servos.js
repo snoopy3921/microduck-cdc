@@ -1,4 +1,4 @@
-// Tab Servo: xem 15 servo và chỉnh zero. Không gửi lệnh nào tới motor.
+// Tab Servo: xem 15 servo và chỉnh zero. Chỉ một lệnh tới motor: nút Giữ HOME (robot.init), để soi zero bằng mắt.
 // Zero là một dòng zero_raw cho mỗi khớp trong file hiệu chỉnh của robotd (ghi qua /api/config, khóa servo.zero), không ghi vào servo.
 // Góc lấy từ robot.state (đã tính zero và chiều, đúng số mà robotd dùng để điều khiển);
 // nhiệt, điện áp, mất tín hiệu lấy từ bảng servo mà backend chỉ đẩy khi route là /servos.
@@ -170,6 +170,14 @@ export function Servos({ st, live, onAuth }) {
     if (answer(r)) setChosen([]);
     setBusy(false);
   };
+  // Giữ HOME để soi zero bằng mắt: robot.init qua Studio (pad.op stand), giống nút Start của tay cầm. Thả lỏng bằng nút đỏ hoặc Space.
+  const holdHome = async () => {
+    if (!window.confirm('Vịt sẽ bật lực và giữ các khớp ở tư thế HOME (không giữ thăng bằng).\nCầm vịt lơ lửng trên tay rồi bấm OK.')) return;
+    setBusy(true); setError(null);
+    const r = await link.cmd('pad.op', { op: 'stand' }, 25000);
+    setBusy(false);
+    if (r.ok === false) setError(r.reason || r.error || 'Vịt không nhận lệnh');
+  };
   if (!live || !Array.isArray(st?.joints)) return html`<section class="servos"><p class="panel-wait" role="status">${
     busy ? WRITING : !live ? 'Chưa có số liệu. Servo chỉ xem được khi robotd chạy.' : 'Đang chờ góc của các khớp…'}</p></section>`;
 
@@ -189,7 +197,11 @@ export function Servos({ st, live, onAuth }) {
     <div class="sv-right">
       <div class="sv-issues"><div role="status">${bad.length > 8 ? html`<b class="bad">${bad.length} servo có vấn đề, xem các ô đỏ và vàng</b>` : bad.length ? html`<b>${bad.length} servo cần xem</b>${bad.map((s) => html`<button type="button" key=${s.joint} class=${s.kind}
         onClick=${() => !zeroing && setPicked(s.joint)}>${s.name} <em>${s.id}</em> ${s.issues.map(([, t]) => t).join(', ')}</button>`)}` : html`<b class="ok">Cả 15 servo bình thường</b>`}</div>
-        ${zeroing ? null : html`<button type="button" class="glass" disabled=${!calibrated} onClick=${() => { setPicked(null); setChosen([]); }}>Chỉnh zero</button>`}</div>
+        ${zeroing ? null : html`<span class="sv-tools">${st.posture === 'limp' ? html`<button type="button" class="glass" disabled=${busy}
+          title="Bật lực và giữ mọi khớp ở góc HOME, không chạy thăng bằng. Cầm vịt lơ lửng trên tay trước khi bấm."
+          onClick=${holdHome}>Giữ HOME</button>` : st.posture === 'holding' ? html`<span class="sv-hold">Đang giữ HOME · nhìn xem chân có đối xứng không</span>` : null}
+          ${error && !busy ? html`<span class="sv-hold bad" role="alert">${error}</span>` : null}
+          <button type="button" class="glass" disabled=${!calibrated} onClick=${() => { setPicked(null); setChosen([]); }}>Chỉnh zero</button></span>`}</div>
       <div class="sv-legs"><h2></h2><h2>Chân trái</h2><h2>Chân phải</h2><h2 title="Hai chân đặt đối xứng thì số này gần 0">Lệch</h2>
         ${LEG.map(([j, text]) => {
           const l = all[`left_${j}`], r = all[`right_${j}`];       // hai chân đối xứng thì góc trái dấu nhau

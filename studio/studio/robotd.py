@@ -203,6 +203,14 @@ class Robotd:
             self._relax_watch = loop.create_task(self._watch_relax())
         return await asyncio.shield(self._relax_send)
 
+    def cancel_relax(self, why):
+        """Somebody asked the duck to move again (Đứng dậy, a pad op): a relax still waiting for its
+        read-back must not be re-sent now. On 2026-12-23 a press on an already limp duck took 7 s to
+        confirm, the resend at 2 s landed after the get-up and dropped the standing duck."""
+        if self.estop.active:
+            self.estop.finish("superseded", why)
+            self.log.info("Bỏ lệnh thả lỏng còn đang chờ: " + why, cat="安全", step="robot.relax")
+
     def _start_send(self, by, what):
         started = time.monotonic()
         self._relax_send_started = started

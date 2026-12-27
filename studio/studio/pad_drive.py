@@ -79,6 +79,7 @@ from .updates import neutral_robot_command
 
 MAX_V = 0.3               # 满杆 m/s：padd 默认 --max-linear 0.3（padd main.rs:158-164），官方网页遥控同一个数
 MAX_W = 1.5               # 满杆 rad/s：padd 默认 --max-angular 1.5（padd main.rs:166-168）
+RUN_VX = 0.6              # 12-27: nút "Chạy" trên tab Di chuyển — walk6r được train thêm đúng một lệnh chạy tới 0,5 m/s
 V_CEIL, W_CEIL = 0.6, 3.0   # 从配置里读到的再大也不超过这个（读错了也不至于飞出去）
 HEAD_RAD = 2.5            # 头满杆 rad：padd 默认 --max-head 2.5（fork padd:201-205，「the network itself decides how far」）
 HEAD_CEIL = 2.5           # 配置里写得再大也按这个算
@@ -916,7 +917,8 @@ class DriveMixin:
         if not all(math.isfinite(v) for v in vals):
             raise Refused("速度不是有限的数")
         lim = self._speed_limits()
-        vx = max(-lim["v"], min(lim["v"], vals[0]))
+        vmax = RUN_VX if args.get("run") else lim["v"]   # chỉ lệnh "Chạy" mới được quá giới hạn đi bộ, và chỉ đi tới
+        vx = max(-lim["v"], min(vmax, vals[0]))
         vy = max(-lim["v"], min(lim["v"], vals[1]))
         vyaw = max(-lim["w"], min(lim["w"], vals[2]))
         with self._lk:
@@ -965,6 +967,8 @@ class DriveMixin:
                     raise Refused(f"正在做「{a['name']}」（也在动头）：等它做完或者先松开")
         method, params = sticks_to_intent(cur, lx, ly, rx, ry, self._speed_limits(), self._inputs["head"])
         if cur == "drive":
+            if args.get("run") and ly < 0:      # nút "Chạy": một tốc độ cố định, đi thẳng
+                params = {"vx": RUN_VX, "vy": 0.0, "vyaw": 0.0, "run": True}
             r = self._move(dict(params, seq=args.get("seq")), conn, by, mode="drive")
             return dict(r, mode=self._mode_of(conn))
         r, sent = self._send_intent(cur, method, params, conn, by, self._seq(args), mode=cur)

@@ -1,0 +1,29 @@
+# Nghe liên tục + Claude cho tab Vosk của Studio (voice/duck_voice.py, voice/duck_brain.py). Cài bằng deploy/voice.sh.
+[Unit]
+Description=Microduck voice (always listening, Zipformer-vi, "vịt ơi" -> Claude)
+After=sound.target microduck-voice-prepare.service
+
+[Service]
+User=radxa
+Group=radxa
+SupplementaryGroups=audio robot
+UMask=0007
+ExecStart=/usr/bin/python3 -I /opt/microduck-cdc/voice/duck_voice.py
+Environment=PYTHONUNBUFFERED=1
+RuntimeDirectory=duck-voice
+RuntimeDirectoryMode=0750
+StateDirectory=duck-voice
+Nice=10
+MemoryMax=600M
+Restart=on-failure
+RestartSec=3
+ProtectSystem=strict
+# behavior/standup.py đọc /run/microduck-cdc/stand-now: "vịt ơi đứng dậy" giống nút Đứng dậy trên tab Action
+ReadWritePaths=-/run/microduck-cdc
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target
