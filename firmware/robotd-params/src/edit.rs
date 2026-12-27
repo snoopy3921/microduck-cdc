@@ -627,6 +627,9 @@ impl Model {
         for (key, value) in [
             ("action_scale", skill.params.action_scale),
             ("gain_ratio", skill.params.gain_ratio),
+            ("head_lowpass", skill.params.head_lowpass),
+            ("legs_lowpass", skill.params.legs_lowpass),
+            ("upright_handover_s", skill.params.upright_handover_s),
         ] {
             if let Some(value) = value {
                 overrides[key] = toml_edit::value(value);

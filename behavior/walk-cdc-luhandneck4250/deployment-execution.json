@@ -1,0 +1,8 @@
+{
+ "schema": "microduck-runtime-execution/v1",
+ "model_sha256": "81122ef63d8b648b3c7b89509ba9afc16f4ad2ff359f7fdb16421be699a16439",
+ "mode": "uniform",
+ "action_scale": 1.0,
+ "head_lowpass": 1.0,
+ "legs_lowpass": 1.0
+}

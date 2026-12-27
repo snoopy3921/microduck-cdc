@@ -10,7 +10,7 @@ from standup import TRIES, Service, Standup, blocker
 class Duck:
     """A crude robotd: accepts the commands the real one accepts, in the states it accepts them."""
 
-    def __init__(self, fallen, getups=1, tilt_ok=True, deaf=0):
+    def __init__(self, fallen, getups=1, tilt_ok=True, deaf=0, handover=None):
         self.t = 0.0
         self.fallen, self.limp, self.enabled, self.homed, self.skill_end = fallen, True, False, False, None
         self.getups, self.tilt_ok, self.deaf = getups, tilt_ok, deaf      # get-ups needed; leaning; commands that get lost
@@ -18,11 +18,16 @@ class Duck:
         self.picked_up = self.driven = False
         self.hot = None
         self.events = []
+        self.handover = handover    # robotd hands to the walk policy this long into a get-up that rises
 
     def step(self, dt):
         self.t += dt
         while self.events and self.events[0][0] <= self.t:
             self.events.pop(0)[1](self)
+        if (self.skill_end and self.handover is not None and self.getups == 1
+                and self.t >= self.skill_end - 5 + self.handover):
+            self.skill_end, self.getups, self.fallen, self.tilt_ok = None, 0, False, True
+            self.return_home = False
         if self.skill_end and self.t >= self.skill_end:
             self.skill_end = None
             self.getups -= 1
@@ -49,6 +54,8 @@ class Duck:
             self.limp, self.enabled, self.homed, self.skill_end = False, True, False, self.t + 5
         elif name == "robot.init":
             self.limp, self.home_at = False, self.t + 1.5
+        elif name == "robot.enable" and params.get("on") is False:
+            self.enabled = False
         elif name == "robot.enable":
             if not self.homed or self.fallen or not self.tilt_ok:
                 return {"accepted": False, "reason": "tilt"}
@@ -102,6 +109,13 @@ class Test(unittest.TestCase):
         self.assertEqual(self.names(duck), ["stand_test", "robot.enable"])
         self.assertTrue(duck.enabled and not duck.fallen)
         self.assertGreaterEqual(duck.log[0][0], standup.SETTLE)
+
+    def test_handed_to_walk_while_rising(self):
+        duck = Duck(fallen=True, handover=1.5)
+        said = power_on(duck)
+        self.assertEqual(self.names(duck), ["stand_test"])
+        self.assertTrue(duck.enabled and not duck.fallen)
+        self.assertIn(standup.TEXT["balance"], said)
 
     def test_upright(self):
         duck = Duck(fallen=False)
@@ -197,6 +211,20 @@ class Test(unittest.TestCase):
         os.unlink(standup.OFF)              # switched on later: must not jump up
         power_on(duck, fresh=False)
         self.assertEqual(duck.log, [])
+
+    def test_switch_off_still_gets_up_after_a_fall_once_standing(self):
+        open(standup.OFF, "w").close()
+        duck = Duck(fallen=True)
+
+        def button(d):
+            open(standup.NOW, "w").close()
+
+        def fall(d):
+            d.fallen, d.getups = True, 1
+        duck.events = [(10, button), (40, fall)]
+        power_on(duck, 70)
+        self.assertEqual(self.names(duck).count("stand_test"), 2)   # the button's, then after the fall
+        self.assertTrue(duck.enabled and not duck.fallen)
 
     def test_power_lost_while_standing_up_skips_one_boot(self):
         power_on(Duck(fallen=True), 8)      # dies in the middle of it

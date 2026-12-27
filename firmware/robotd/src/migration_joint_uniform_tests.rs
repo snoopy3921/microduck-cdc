@@ -252,6 +252,58 @@ fn joint_uniform_keeps_manual_lb_teacher_and_returns_to_new_walk() {
     assert_eq!(c.active_target_filters(), (0.5, 0.7));
 }
 
+/// Our own get-up network (behavior/getup) as "stand_test": direct targets at the trained P
+/// gain, then back to the walk and its filters.
+#[test]
+#[ignore = "requires ONNX Runtime >= 1.23"]
+fn cdc_getup_runs_as_stand_test_unfiltered_and_returns_to_walk() {
+    let mut skill = robotd_params::SkillDef {
+        name: "stand_test".into(),
+        duration: 5.0,
+        ..Default::default()
+    };
+    skill.params.action_scale = Some(1.0);
+    skill.path =
+        Some(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../behavior/getup/policy.onnx"));
+    let mut c = Controller::new(
+        Policy::load(
+            &PolicyPaths {
+                walk: directory().join("policy.onnx"),
+                skills: vec![skill.resolved_path().unwrap()],
+                ..Default::default()
+            },
+            0.05,
+        )
+        .unwrap(),
+        Tuning {
+            gain: 5,
+            ..Default::default()
+        },
+        SkillTuning {
+            skills: vec![skill],
+            ..Default::default()
+        },
+    );
+    let sample = sensors(c.policy.contract(Net::Walk).unwrap().home, 90.0);
+    assert!(c.start_skill(0).unwrap());
+    for _ in 0..250 {
+        let out = c
+            .step(&sample, &Command::default(), false, 0.02, 1.0)
+            .unwrap();
+        assert_eq!(out.label, "stand_test");
+        assert_eq!(out.gain, 5);
+        assert!(out.targets.iter().all(|t| t.is_finite()));
+        assert_eq!(c.applied_action_scale(), Some(1.0));
+        assert_eq!(c.active_target_filters(), (1.0, 1.0));
+    }
+    for _ in 0..2 {
+        c.step(&sample, &Command::default(), false, 0.02, 1.0)
+            .unwrap();
+    }
+    assert_eq!(c.active_model().unwrap().sha256, JOINT_SHA);
+    assert_eq!(c.active_target_filters(), (0.5, 0.7));
+}
+
 #[test]
 #[ignore = "requires ONNX Runtime >= 1.23"]
 fn joint_failed_inference_clears_applied_readback_without_poisoning_feedback() {

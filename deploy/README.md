@@ -5,18 +5,33 @@ Puts `firmware/` and `config/robotd.toml` on the robot (`duck-cb6b`), and takes 
 ```bash
 deploy/build.sh      # ARM64 programs into deploy/out/
 deploy/install.sh    # lay the duck down with balance off first
-deploy/rollback.sh   # back to control.48 and its original config
+deploy/rollback.sh   # back to the stock robotd and its original config
 ```
 
 Both robot scripts ask for the sudo password (or read `DUCK_SUDO_PASS`).
 
-`install.sh` copies to a new folder, `/opt/robot/microduck-cdc/releases/<time>-<hash>/`, installs the config, points the `robotd` service at the new program and restarts it. If `robotd` is not healthy within 40 s, it goes back to control.48 by itself. It refuses to run while balance is on, because restarting `robotd` releases the servos.
+`install.sh` copies to a new folder, `/opt/robot/microduck-cdc/releases/<time>-<hash>/`, installs the config, points the `robotd` service at the new program and restarts it. If `robotd` is not healthy within 40 s, it goes back to the stock robotd by itself. It refuses to run while balance is on, because restarting `robotd` releases the servos.
 
-- `control.48` is never overwritten. Its config is kept as `/opt/robot/microduck-cdc/robotd.toml.before`.
-- The calibration file is not touched.
+- The stock robotd (control.48 on the old card, control.69 on the card flashed 2026-12-17) is never overwritten. Its config is kept as `/opt/robot/microduck-cdc/robotd.toml.before`.
+- The calibration file is only replaced (by `config/hd1910-calibration.toml`) on a fresh image, where it still says `motion_enabled = false`. The factory one is kept as `calibration.toml.before`.
+- A fresh image runs robotd in calibration mode through `zzzz-zz-microduck-commissioning.conf`. `install.sh` moves that file to `/opt/robot/microduck-cdc/commissioning.conf.before`; `rollback.sh` puts it and the factory calibration back.
+- It stops if `config/robotd.toml` names a model the robot does not have.
+- It installs `config/servo-test-parameters.json`, if there is one, as `/etc/robot/feetech-ft5/servo-test-parameters.json`: servo P, D and torque limit, written to every servo's RAM at each torque-on. Without it the robot file is removed and robotd arms as the replica does (P5 from the walk contract, D0, limit 1000); that is the setting since 2026-12-18 afternoon. `config/servo-test-parameters.d15.json` keeps P5 / D15 / 1000, tried the same day (steadier standing after a get-up, but the replica measured D20 making the walk chatter): copy it to `servo-test-parameters.json` to use it again. `rollback.sh` removes the file; the stock image has none.
 - `robotctl` and `configd` are copied but not switched to: the robot keeps using its own.
 - While installed, Studio refuses to change the IMU type, because it does not know our service file (`zzzz-r17-cdc.conf`). Roll back first if you need that.
 - No passwords in this repo.
+
+## Fresh card, servos not connected yet
+
+```bash
+LOCKED=1 USE_REPO_CONFIG=1 deploy/install.sh   # robotd stays off, also after a reboot
+deploy/studio.sh install
+deploy/behavior.sh install                     # automatic stand-up is switched off
+# power off, unplug USB-C, connect servos, then the battery; duck lying down
+deploy/unlock.sh                               # starts robotd; locks again without 15 servos and the IMU
+```
+
+The lock is the file `/etc/robot/microduck-cdc-locked`. It stops robotd only: the stock servo page (`/old.html`) can still move servos. Automatic stand-up stays off until it is switched on in the Config tab.
 
 ## Studio (web page)
 
@@ -79,3 +94,5 @@ deploy/parts.sh on robotd     # bring one part back (off PART to undo)
 The duck was made bare on 2026-12-16; `camera`, `tof`, `robotd`, `config` and `studio` came back the same day. The original crontab is in `~/crontab.before-bare` on the robot.
 
 `behavior.sh install|remove|check` puts `behavior/standup.py` on the robot: the duck stands up by itself after power-on and after a fall. Keep `autostand` and `~/follow/getup-on` off, they send the same kind of commands.
+
+`diary.sh install|remove|pull` puts `diary/diary.py` on the robot: a diary of each power-on (battery volts, policy, falls, limp, warnings and errors of robotd, Studio and the kernel), one row a second, written to `/var/lib/microduck-cdc-diary` on the SD card and synced every second. The system journal cannot do this: Armbian keeps `/var/log` in RAM, so a power loss erases it. Studio's Nhật ký tab shows the diary; a power-on whose file ends without a `stop` row is marked as a sudden power loss. `pull` copies the files to `deploy/out/diary/`. Studio needs `studio.sh install` for the tab.

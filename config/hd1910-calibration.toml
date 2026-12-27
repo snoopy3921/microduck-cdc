@@ -1,3 +1,10 @@
+# 2026-12-27 ~20:45 (laptop): the user re-assembled several joints (horns moved) and zeroed them on the web
+# (zeros 20:1524 21:3277 22:2049 23:2048 24:2126 30:1783 31:1591 32:2048 33:2053 34:2576 10:1599 11:1326 12:2589 13:2045 14:2085,
+# several outside the servos' EEPROM angle limits). I shifted each servo's EEPROM offset (reg 31) by (zero - 2048),
+# so every zero now reads 2048 and the EEPROM limits sit around it again. Same physical zeros.
+# 2026-12-23 evening: the stock Studio calibration rewrote every servo's EEPROM offset except #30.
+# The zeros below are the same physical zeros as before, read through the new offsets
+# (zero_new = zero_old - (offset_now - offset_before)). Before that: 20:2095, 21:2032, 22:2110, 23:1969, 24:1935, 30:2000, 31:2045, 32:2071, 33:2090, 34:2056, 10:2027, 11:2072, 12:2051, 13:2080, 14:2023
 motion_enabled = true
 imu_mount_verified = true
 imu_mount_quat = [0.7039248029783649, 0.03423801499894769, 0.7094320549781955, -0.0048774429998500925]
@@ -18,6 +25,9 @@ max_rad = 0.5235987755982988
 [[joints]]
 name = "left_hip_roll"
 id = 21
+# 2026-12-24 13:20: legs 5 deg narrower (user); was 2035. +57 counts = this foot 5 deg inward.
+# 2026-12-27 01:20: 2035 set by the user on the web (walking uneven L/R): stood shakier, steps more uneven.
+# 01:56: 2058, set by the user on the web.
 zero_raw = 2048
 direction = -1
 calibrated = true
@@ -27,7 +37,10 @@ max_rad = 0.3839724354387525
 [[joints]]
 name = "left_hip_pitch"
 id = 22
-zero_raw = 2048
+# 2026-12-27 21:00 (laptop): from HOME held at P4, legs aligned by the user to the sim picture, feet flat, trunk level
+# (home_press_p4_1.jsonl, 3 windows; FK feet-flat check agrees). 2048 -> 1959.
+# 21:15 tried 1925 (3 deg trunk-back); user: zeros were right, the HOME pose is what differs -> back to 1959.
+zero_raw = 1959
 direction = -1
 calibrated = true
 min_rad = -1.5707963267948966
@@ -36,7 +49,9 @@ max_rad = 1.5707963267948966
 [[joints]]
 name = "left_knee"
 id = 23
-zero_raw = 2048
+# 2026-12-27 21:00 (laptop): from HOME held at P4, legs aligned by the user to the sim picture, feet flat, trunk level
+# (home_press_p4_1.jsonl, 3 windows; FK feet-flat check agrees). 2048 -> 2012.
+zero_raw = 2012
 direction = -1
 calibrated = true
 min_rad = -1.5707963267948966
@@ -45,7 +60,9 @@ max_rad = 1.5707963267948966
 [[joints]]
 name = "left_ankle"
 id = 24
-zero_raw = 2048
+# 2026-12-27 21:00 (laptop): from HOME held at P4, legs aligned by the user to the sim picture, feet flat, trunk level
+# (home_press_p4_1.jsonl, 3 windows; FK feet-flat check agrees). 2048 -> 2039.
+zero_raw = 2039
 direction = -1
 calibrated = true
 min_rad = -1.2217304763960306
@@ -54,6 +71,13 @@ max_rad = 1.2217304763960306
 [[joints]]
 name = "neck_pitch"
 id = 30
+# 2026-12-23 23:40: 2000 -> 2034 (+3 deg of reading): with our velstand the duck fell backwards after
+# throwing its head back; the user asked to move only servo 30 so the head sits a little further forward.
+# 2026-12-25 19:56: new servo 30 (old one replaced); EEPROM offset 2005 so the range does not cross the encoder wrap;
+# zero set by the user on the web (2263); 20:05 I moved it 5 deg back -> 2206 and the user, at the same time on the web,
+# another 5 deg -> 2149; 20:15 user: down 5 again -> 2206; 20:25 user: 3 deg more down,
+# closer to the sim's standing neck -> 2240; 20:35 back to the user's own 2263: the head pose is to be trained
+# (walk8), not faked with the zero.
 zero_raw = 2048
 direction = -1
 calibrated = true
@@ -81,6 +105,7 @@ max_rad = 2.9670597283903604
 [[joints]]
 name = "head_roll"
 id = 33
+# 2026-12-25 20:10: 2075 -> 2041, set by the user on the web.
 zero_raw = 2048
 direction = -1
 calibrated = true
@@ -108,7 +133,11 @@ max_rad = 0.4363323129985824
 [[joints]]
 name = "right_hip_roll"
 id = 11
-zero_raw = 2048
+# 2026-12-24 13:20: legs 5 deg narrower (user); was 2103. -57 counts = this foot 5 deg inward.
+# 2026-12-25 evening: 2046 -> 1856, set by the user after re-fitting the servo ring (hip was tilted).
+# 2026-12-27 21:00 (laptop): from HOME held at P4, legs aligned by the user to the sim picture, feet flat, trunk level
+# (home_press_p4_1.jsonl, 3 windows; FK feet-flat check agrees). 2048 -> 2084.
+zero_raw = 2084
 direction = -1
 calibrated = true
 min_rad = -0.3839724354387525
@@ -117,7 +146,10 @@ max_rad = 0.3839724354387525
 [[joints]]
 name = "right_hip_pitch"
 id = 12
-zero_raw = 2048
+# 2026-12-27 21:00 (laptop): from HOME held at P4, legs aligned by the user to the sim picture, feet flat, trunk level
+# (home_press_p4_1.jsonl, 3 windows; FK feet-flat check agrees). 2048 -> 2119.
+# 21:15 tried 2153 (3 deg trunk-back); user: zeros were right, the HOME pose is what differs -> back to 2119.
+zero_raw = 2119
 direction = -1
 calibrated = true
 min_rad = -1.5707963267948966
@@ -126,7 +158,9 @@ max_rad = 1.5707963267948966
 [[joints]]
 name = "right_knee"
 id = 13
-zero_raw = 2048
+# 2026-12-27 21:00 (laptop): from HOME held at P4, legs aligned by the user to the sim picture, feet flat, trunk level
+# (home_press_p4_1.jsonl, 3 windows; FK feet-flat check agrees). 2048 -> 2071.
+zero_raw = 2071
 direction = -1
 calibrated = true
 min_rad = -1.5707963267948966
@@ -135,7 +169,9 @@ max_rad = 1.5707963267948966
 [[joints]]
 name = "right_ankle"
 id = 14
-zero_raw = 2048
+# 2026-12-27 21:00 (laptop): from HOME held at P4, legs aligned by the user to the sim picture, feet flat, trunk level
+# (home_press_p4_1.jsonl, 3 windows; FK feet-flat check agrees). 2048 -> 2058.
+zero_raw = 2058
 direction = -1
 calibrated = true
 min_rad = -1.2217304763960306

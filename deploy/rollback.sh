@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Put control.48 and its original robotd.toml back.
+# Put the stock robotd, its robotd.toml, and on a fresh image its calibration mode back.
 # Usage: rollback.sh [host]   (default duck-cb6b). Lay the duck down with balance off first.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"; HOST="${1:-duck-cb6b}"

@@ -8,12 +8,13 @@ case "$1" in
   install)
     # robotd needs the "stand_test" skill. Only that block is added, so settings changed on the page stay.
     python3 -IB - "$HERE" <<'PY'
-import importlib.machinery, importlib.util, sys, tomllib
+import importlib.machinery, importlib.util, os, sys, tomllib
 here = sys.argv[1]
 loader = importlib.machinery.SourceFileLoader("tool", here + "/microduck-cdc-config")
 tool = importlib.util.module_from_spec(importlib.util.spec_from_loader("tool", loader)); loader.exec_module(tool)
 MARK = "# The get-up network again"
 block = MARK + open(here + "/robotd.toml", encoding="utf-8").read().split(MARK)[1]
+locked = os.path.exists("/etc/robot/microduck-cdc-locked")     # robotd is kept off (install.sh with LOCKED=1)
 try:
     before = tool.read(tool.ROBOT)
     if any(s["name"] == "stand_test" for s in tomllib.loads(before)["policy"]["skill"]):
@@ -26,7 +27,7 @@ try:
             tool.write(tool.ROBOT, after)
         tool.restart(tool.ROBOT, before, "robotd")
         print("robotd: stand_test added")
-    if "stand_test" not in [s["name"] for s in tool.rpc("robot.skills")["skills"]]:
+    if not locked and "stand_test" not in [s["name"] for s in tool.rpc("robot.skills")["skills"]]:
         raise tool.Refused("robotd did not load stand_test, see journalctl -u robotd")
 except tool.Refused as e:
     sys.exit(str(e))

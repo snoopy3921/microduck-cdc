@@ -1,0 +1,12 @@
+{
+ "schema": "microduck-runtime-commands/v1",
+ "model_sha256": "d3a925755c802c17d4f25d7136e67d8d890e90e2ea32aa9d9567f43a56adba60",
+ "source_iteration": 9999,
+ "num_steps_per_env": 24,
+ "training_step": 239976,
+ "source_parameters_sha256": {
+  "upstream-params/env.yaml": "e5831e04b3339c03d851b35058076d1e4da6874a0832cfd2ee56f4e4f80779db",
+  "upstream-params/agent.yaml": "afeb4b03be23c0248ceea02dfa80e955009f41c1af4d2898346a2c8db6406b93"
+ },
+ "commands": {}
+}

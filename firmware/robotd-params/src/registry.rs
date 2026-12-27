@@ -137,6 +137,11 @@ pub const REGISTRY: &[Entry] = &[
         "Read the bus with fast sync read — needs XL330 firmware v46+",
     ),
     entry(
+        "bus.joint_velocity",
+        Kind::Choice(&["register_delayed", "register", "position_difference"]),
+        "HD-1910: joint velocity from the speed register (+1 tick), the register as read, or position differences",
+    ),
+    entry(
         "bus.impact_guard",
         Kind::Bool,
         "Impact guard on V3 and V4 servos; off = factory firmware with Current Limit only",

@@ -1,0 +1,17 @@
+[Unit]
+Description=Microduck: the duck's diary (battery, policy, falls, warnings), kept on the SD card
+After=robotd.service
+
+[Service]
+User=radxa
+# systemd-journal: to read the warnings of robotd, Studio and the kernel
+SupplementaryGroups=systemd-journal
+ExecStart=/usr/bin/python3 -I /opt/robot/microduck-cdc/diary/diary.py
+StateDirectory=microduck-cdc-diary
+StateDirectoryMode=0755
+Restart=always
+RestartSec=2
+Nice=5
+
+[Install]
+WantedBy=multi-user.target

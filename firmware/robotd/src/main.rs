@@ -2277,6 +2277,23 @@ fn open_bus(
                 None => duck_control::feetech::FeetechIo::for_startup(raw, calibration.clone())?,
             };
             io.set_servo_test(servo_test);
+            io.set_velocity_source(match bus.joint_velocity {
+                robotd_params::JointVelocity::RegisterDelayed => {
+                    duck_control::feetech::JointVelocitySource::RegisterDelayed
+                }
+                robotd_params::JointVelocity::Register => {
+                    duck_control::feetech::JointVelocitySource::Register
+                }
+                robotd_params::JointVelocity::PositionDifference => {
+                    duck_control::feetech::JointVelocitySource::PositionDifference
+                }
+            });
+            if bus.joint_velocity != robotd_params::JointVelocity::RegisterDelayed {
+                tracing::warn!(
+                    source = bus.joint_velocity.label(),
+                    "joint velocity source changed from the default"
+                );
+            }
             // Replica (control.66): a skill's own P is recorded here while it is in the servos'
             // RAM, and put back by `confirm_startup_limp` below if the last run died with it.
             io.set_skill_p_marker(Some(PathBuf::from(SKILL_P_MARKER)));
@@ -3317,6 +3334,8 @@ async fn control_loop<T: RobotIo>(
     // hiccup that pauses the driving for a few ticks does not re-judge a robot mid-stride.
     let mut posture_checked = false;
     let mut home_recovery = false;
+    // How long the trunk has been upright and still during a get-up with `upright_handover_s`.
+    let mut upright_s = 0.0_f64;
     let mut home_start_guard = home_start::Guard::default();
     let mut policy_enable_latched = false;
     let mut policy_enable_generation = 0;
@@ -4017,6 +4036,67 @@ async fn control_loop<T: RobotIo>(
             frame.apply(&mut snapshot);
         }
         let recovery_request = intents.take_home_skill();
+        // Hand a get-up that is already standing to the walk policy, balance on, instead of
+        // letting it run out its window: the get-up network is trained to rise, and on the real
+        // servos it starts to chatter after a second or two of standing still (2026-12-18).
+        // Upright is under 10 degrees of tilt; still is under 1 rad/s of pitch and roll rate.
+        if home_recovery
+            && let Some(hold_s) = controller
+                .as_ref()
+                .and_then(|c| c.upright_handover_s("stand_test"))
+        {
+            if let Some(sample) = fresh.as_ref() {
+                let g = sample.imu.gravity;
+                let w = sample.imu.gyro;
+                let still = g[2] < -(10.0_f64.to_radians().cos()) && w[0].hypot(w[1]) < 1.0;
+                upright_s = if still {
+                    upright_s + period.as_secs_f64()
+                } else {
+                    0.0
+                };
+            }
+            if upright_s >= hold_s
+                && bringup == Bringup::Ready
+                && !powered_off
+                && let Some(controller) = controller.as_mut()
+            {
+                // The walk policy stands the duck, not the HOME hold: at P5 HOME sags ~9 degrees
+                // forward and the real duck tips over its toes (2026-12-23). So a get-up started
+                // with balance off turns balance on here. The HOME start check below is for a
+                // fresh Start on a standing robot; this start is the get-up's own, already
+                // upright and still, so it is latched like the recovery it ends.
+                if !snapshot.enabled {
+                    intents.set_enabled(true);
+                    let now = intents.snapshot();
+                    snapshot.enabled = now.enabled;
+                    snapshot.enable_generation = now.enable_generation;
+                    tracing::warn!("stand-up turned balance on for the hand-over");
+                }
+                policy_enable_generation = snapshot.enable_generation;
+                policy_enable_latched = true;
+                let continues = controller.skill_continues_as_walk("stand_test");
+                controller.end_skill_now();
+                // The walk would otherwise inherit the get-up's last action and filter anchor:
+                // the get-up's raw output, far outside what the walk feeds back to itself
+                // when standing. On the duck its first targets then swung +-80 degrees and it
+                // fell within 0.5 s (2026-12-23). Start it from the pose actually measured,
+                // as a seated robot is started from its seat. Not when the get-up is the walk's
+                // own network with the same filters: then its last action is the walk's own.
+                if !continues && let Some(sample) = fresh.as_ref() {
+                    controller.reset();
+                    controller.seed_from_pose(&sample.positions);
+                }
+                home_recovery = false;
+                upright_s = 0.0;
+                tracing::warn!(
+                    upright_s = hold_s,
+                    kept_last_action = continues,
+                    "stand-up upright and still; handing to the walk policy"
+                );
+            }
+        } else {
+            upright_s = 0.0;
+        }
         if home_recovery {
             let finished = !controller
                 .as_ref()
@@ -7270,6 +7350,10 @@ fn set_skill_request(
                 }
                 None => existing.as_ref().and_then(|s| s.params.feetech_p),
             },
+            // Not settable over IPC: kept from the config entry this replaces.
+            head_lowpass: existing.as_ref().and_then(|s| s.params.head_lowpass),
+            legs_lowpass: existing.as_ref().and_then(|s| s.params.legs_lowpass),
+            upright_handover_s: existing.as_ref().and_then(|s| s.params.upright_handover_s),
         },
     };
 

@@ -1828,6 +1828,33 @@ impl From<&FeetechDiagnostics> for FeetechControlStatus {
 const JOINT_COAST_TICKS: u32 = 3;
 const JOINT_COAST_MAX_AGE: Duration = Duration::from_millis(80);
 
+/// Where a [`FeetechIo`]'s joint velocity comes from (robotd `[bus] joint_velocity`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum JointVelocitySource {
+    /// The servo's present-speed register, then held one more tick
+    /// ([`crate::hd1910::State::delay_velocity`]): ~38 ms behind on duck-cb6b.
+    #[default]
+    RegisterDelayed,
+    /// The register as read: ~18 ms behind (the servo filters it).
+    Register,
+    /// Position change over the time between the two reads: ~10 ms behind.
+    PositionDifference,
+}
+
+/// (position − previous) / Δt between two reads, or None when Δt is not in (5 ms, 100 ms]:
+/// a repeated read gives no slope, and over a long gap (a dropped read, bring-up) the slope
+/// is not the current velocity.
+fn position_difference(
+    previous: f64,
+    previous_at: Instant,
+    now_position: f64,
+    now: Instant,
+) -> Option<f64> {
+    let dt = now.checked_duration_since(previous_at)?.as_secs_f64();
+    (dt > 0.005 && dt <= 0.1 && previous.is_finite() && now_position.is_finite())
+        .then(|| (now_position - previous) / dt)
+}
+
 #[derive(Clone)]
 struct JointFeedback {
     at: Instant,
@@ -1922,6 +1949,8 @@ impl TrunkImu {
 /// is fixed when it opens.
 pub struct FeetechIo {
     pub bus: Bus,
+    /// Where joint velocity comes from; see [`JointVelocitySource`].
+    velocity_source: JointVelocitySource,
     imu_observation: Option<imu_observation::Snapshot>,
     calibration: Calibration,
     imu: TrunkImu,
@@ -2038,6 +2067,7 @@ impl FeetechIo {
             latest_slow: None,
             latest_sample_at: None,
             joint_feedback: std::array::from_fn(|_| None),
+            velocity_source: JointVelocitySource::RegisterDelayed,
             joint_missing: [0; NUM_JOINTS],
             joint_missing_total: [0; NUM_JOINTS],
             partial_samples_total: 0,
@@ -2066,6 +2096,10 @@ impl FeetechIo {
     /// is recorded and nothing is recovered.
     pub fn set_skill_p_marker(&mut self, path: Option<std::path::PathBuf>) {
         self.hd1910.skill_p_marker = path;
+    }
+    /// robotd's `[bus] joint_velocity`. Default: the speed register held one more tick.
+    pub fn set_velocity_source(&mut self, source: JointVelocitySource) {
+        self.velocity_source = source;
     }
     fn gain_mode(&self) -> &'static str {
         if self.hd1910.test_parameters.is_some() {
@@ -2287,6 +2321,11 @@ impl FeetechIo {
                 }
             } else if !joint.calibrated {
                 f64::NAN
+            } else if let (JointVelocitySource::PositionDifference, Some(previous)) =
+                (self.velocity_source, self.joint_feedback[i].as_ref())
+            {
+                position_difference(previous.position, previous.at, out.positions[i], started)
+                    .unwrap_or(previous.velocity)
             } else {
                 f64::from(fb.speed_raw)
                     * crate::hd1910::SPEED_RAD_S_PER_COUNT
@@ -2336,7 +2375,9 @@ impl FeetechIo {
         {
             return Err(error("telemetry cycle exceeded the IMU freshness window"));
         }
-        self.hd1910.delay_velocity(started, &mut out, &fresh);
+        if self.velocity_source == JointVelocitySource::RegisterDelayed {
+            self.hd1910.delay_velocity(started, &mut out, &fresh);
+        }
         // Commit together only after the current IMU and every used servo value validate.
         for (i, sample) in samples.into_iter().enumerate() {
             joints[i].velocity_rad_s = out.velocities[i].is_finite().then_some(out.velocities[i]);
@@ -2738,6 +2779,20 @@ impl RobotIo for FeetechIo {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn position_difference_is_the_slope_between_reads_and_refuses_odd_gaps() {
+        let t0 = Instant::now();
+        let v = super::position_difference(0.10, t0, 0.12, t0 + Duration::from_millis(20)).unwrap();
+        assert!((v - 1.0).abs() < 1e-9);
+        assert!(super::position_difference(0.1, t0, 0.2, t0 + Duration::from_millis(2)).is_none());
+        assert!(
+            super::position_difference(0.1, t0, 0.2, t0 + Duration::from_millis(150)).is_none()
+        );
+        assert!(
+            super::position_difference(f64::NAN, t0, 0.2, t0 + Duration::from_millis(20)).is_none()
+        );
+        assert!(super::position_difference(0.1, t0 + Duration::from_millis(20), 0.2, t0).is_none());
+    }
     use super::*;
 
     #[test]

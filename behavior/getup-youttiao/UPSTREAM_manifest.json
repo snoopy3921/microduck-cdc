@@ -1,0 +1,41 @@
+{
+  "schema_version": 2,
+  "model_api": 1,
+  "obs_len": 61,
+  "action_len": 14,
+  "robot": {
+    "model": "microduck",
+    "hw_rev": 1,
+    "servos": "hd1910",
+    "control_hz": 50
+  },
+  "name": "standup-rough-hd1910",
+  "kind": "episodic",
+  "entry_pose": "standing",
+  "description": "Mjlab-StandUp-Rough-MicroDuck-HD1910",
+  "command": {
+    "encoding": "constant",
+    "idle": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "twist": "unused (zeros)",
+    "head": "unused (zeros)",
+    "body": "unused (zeros)"
+  },
+  "duration_s": 6.0,
+  "chain": false,
+  "training": {
+    "repo": "pollen-robotics/microduck_rl",
+    "commit": "93a150cea",
+    "branch": "develop",
+    "dirty": false,
+    "task_id": "Mjlab-StandUp-Rough-MicroDuck-HD1910",
+    "run": "2026-12-08_21-16-58_standup_rough_hd1910",
+    "checkpoint": 999
+  },
+  "eval": {
+    "install_class": "a"
+  }
+}

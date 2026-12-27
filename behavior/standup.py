@@ -115,6 +115,20 @@ class Standup:
                 if t > 10:
                     self.tries = 0
                 return None
+            # Fallen with balance on: turn balance off, or robotd poses the duck and hands it back to
+            # the walk policy on the floor, which thrashes there (2026-12-23) and keeps the fall
+            # verdict flickering, so the get-up below never came. The get-up turns balance on again.
+            self.enter("down", now)
+            return "disable"
+
+        if self.phase == "down":
+            if s["enabled"]:
+                return self.again(now, "disable", 5)
+            if not s["fallen"]:
+                self.fallen_since = None
+                if t > 10:                  # stood up by hand
+                    self.enter("idle", now, "Đã được dựng dậy bằng tay")
+                return None
             if self.fallen_since is None or s["picked_up"] or s["driven"]:
                 self.fallen_since = now
             return self.getup(now, s) if now - self.fallen_since >= FALLEN_S else None
@@ -131,6 +145,10 @@ class Standup:
         if self.phase == "getup":
             if not self.started:
                 return self.again(now, "getup", 10)
+            if s["enabled"] and not s["recovering"] and not s["fallen"]:
+                # robotd handed a get-up that was already standing to the walk policy (upright_handover_s)
+                self.enter("balance", now)
+                return None
             if t < GETUP_S + 0.5 or s["recovering"]:
                 return self.give_up(now, "động tác đứng dậy không kết thúc") if t > GETUP_S + 10 else None
             if s["fallen"]:
@@ -167,9 +185,11 @@ class Standup:
 
 
 TEXT = {"boot": "Đang chờ robot sẵn sàng", "idle": "Không tự đứng", "getup": "Đang đứng dậy", "home": "Đang vào tư thế đứng",
-        "enable": "Đang bật thăng bằng", "balance": "Đang đứng, ngã sẽ tự dậy"}
+        "enable": "Đang bật thăng bằng", "balance": "Đang đứng, ngã sẽ tự dậy",
+        "down": "Vừa ngã, sắp đứng dậy lại"}
 COMMANDS = {"getup": ("robot.do", {"skill": "stand_test"}), "init": ("robot.init", {}),
-            "enable": ("robot.enable", {"on": True, "toggle": False}), "relax": ("robot.relax", {})}
+            "enable": ("robot.enable", {"on": True, "toggle": False}),
+            "disable": ("robot.enable", {"on": False, "toggle": False}), "relax": ("robot.relax", {})}
 
 
 class Robot:
@@ -288,7 +308,9 @@ class Service:
         while True:
             now = self.clock()
             wanted = requested()
-            if os.path.exists(OFF) and not wanted and not asked:
+            # The switch is for the power-on stand-up only: a duck already standing (the button, or
+            # a person) is still looked after when it falls.
+            if os.path.exists(OFF) and not wanted and not asked and logic.phase in ("idle", "boot"):
                 if logic.phase != "idle":
                     logic.enter("idle", now, "Đang tắt trong Config")
                 clear_trying()

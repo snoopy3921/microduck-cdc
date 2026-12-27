@@ -593,6 +593,59 @@ impl Controller {
         })
     }
 
+    /// The running skill's `upright_handover_s`, when the skill running is `name` and has time.
+    pub fn upright_handover_s(&self, name: &str) -> Option<f64> {
+        let active = self.active.filter(|a| a.remaining > 0.0)?;
+        let def = self.skills.skills.get(active.index)?;
+        (def.name == name)
+            .then_some(def.params.upright_handover_s)
+            .flatten()
+    }
+
+    /// The running skill `name` is the walk's own network (same ONNX bytes) with the same target
+    /// filters, so the walk can go on from the skill's last action. Resetting there tells the
+    /// network it just commanded the measured pose, which it never saw in training: on the duck
+    /// the first walk targets then jumped 4-6 degrees (2026-12-24).
+    pub fn skill_continues_as_walk(&self, name: &str) -> bool {
+        let Some(active) = self.active else { return false };
+        let Some(def) = self.skills.skills.get(active.index) else { return false };
+        if def.name != name {
+            return false;
+        }
+        let (Some(skill), Some(walk)) = (
+            self.policy.loaded_model(Net::Skill(active.index)),
+            self.policy.loaded_model(Net::Walk),
+        ) else {
+            return false;
+        };
+        if skill.sha256 != walk.sha256 {
+            return false;
+        }
+        let tuning = (
+            self.tuning.head_lowpass.unwrap_or(1.0),
+            self.tuning.legs_lowpass.unwrap_or(1.0),
+        );
+        let walk_filters = self
+            .policy
+            .contract(Net::Walk)
+            .and_then(|c| c.runtime_execution_profile.as_ref())
+            .map_or(tuning, |p| (p.head_lowpass, p.legs_lowpass));
+        let skill_filters = (
+            def.params.head_lowpass.unwrap_or(tuning.0),
+            def.params.legs_lowpass.unwrap_or(tuning.1),
+        );
+        (walk_filters.0 - skill_filters.0).abs() < 1e-9 && (walk_filters.1 - skill_filters.1).abs() < 1e-9
+    }
+
+    /// End the running skill at the next step, as if its window had run out: its unwind, if it
+    /// has one, then the walk, keeping the last targets so the walk's filter starts from them.
+    pub fn end_skill_now(&mut self) {
+        if let Some(active) = self.active.as_mut() {
+            active.remaining = 0.0;
+            active.chain = 0.0;
+        }
+    }
+
     /// Start a one-shot ground pick. Refused while any other move runs or the robot is
     /// sitting — see [`Self::move_blocked`]. The prototype let a pick preempt a kick's tail;
     /// that was a pick starting from a robot on one leg.
@@ -991,6 +1044,21 @@ impl Controller {
             },
             |(_, head, legs)| (head, legs),
         );
+        // A skill's own filter, from its config entry, wins over all of the above.
+        let (head_filter, legs_filter) = match net {
+            Net::Skill(index) => {
+                self.skills
+                    .skills
+                    .get(index)
+                    .map_or((head_filter, legs_filter), |d| {
+                        (
+                            d.params.head_lowpass.unwrap_or(head_filter),
+                            d.params.legs_lowpass.unwrap_or(legs_filter),
+                        )
+                    })
+            }
+            _ => (head_filter, legs_filter),
+        };
         let runtime_scale = base_scale * scale_mult;
         let scale = contract_scale * runtime_scale;
 
@@ -1208,6 +1276,7 @@ mod tests {
                 action_scale: Some(1.0),
                 gain_ratio: None,
                 feetech_p: Some(16),
+                ..Default::default()
             },
             ..Default::default()
         };
@@ -1291,6 +1360,7 @@ mod tests {
                 action_scale: Some(1.0),
                 gain_ratio: None,
                 feetech_p: None,
+                ..Default::default()
             },
             ..Default::default()
         };
@@ -1684,7 +1754,7 @@ mod tests {
         let own = robotd_params::SkillOverrides {
             action_scale: Some(0.8),
             gain_ratio: Some(0.5),
-            feetech_p: None,
+            ..Default::default()
         };
         assert_eq!(skill_tuning(&t, Some(&own), true, false), (0.8, 100));
         assert_eq!(skill_tuning(&t, Some(&own), false, true), (0.8, 100));

@@ -224,21 +224,38 @@ impl Contract {
         Ok(())
     }
     pub fn parse(v: &Value) -> Result<Self, String> {
+        // Our own stand-up network (behavior/getup), trained in training/ with backlash
+        // observations, action scale 1.0 and no target filter.
+        // v2 (-Robust-Ftservo) is v1 fine-tuned with Feetech's servo fit and more randomization;
+        // v3/v4 (-Steady, -Steady-ObsLag) add 15-80 ms command latency, head and rate penalties
+        // and (v4) observation lags in training: all have the same observations and actions.
+        let cdc_standup = v["task_adapter"] == "hd1910-cdc"
+            && matches!(
+                v["task"].as_str(),
+                Some(
+                    "Mjlab-StandUp-Flat-Backlash-MicroDuck-HD1910"
+                        | "Mjlab-StandUp-Flat-Backlash-MicroDuck-HD1910-Robust-Ftservo"
+                        | "Mjlab-StandUp-Flat-Backlash-MicroDuck-HD1910-Steady"
+                        | "Mjlab-StandUp-Flat-Backlash-MicroDuck-HD1910-Steady-ObsLag"
+                )
+            )
+            && v["control_hz"] == 50.0;
         // Target-filter format and encoder-side backlash observations are independent.
         // Roulade has both an older EMA export and a newer target-filter export under
         // the same task name, but neither one declares backlash observations.
-        let backlash_observations = matches!(
-            v["task"].as_str(),
-            Some(
-                "Mjlab-Velocity-Rough-Backlash-MicroDuck"
-                    | "Mjlab-StandUp-Rough-Backlash-MicroDuck"
-                    | "Mjlab-VelStand-Rough-Backlash-MicroDuck"
-                    | "Mjlab-GroundPick-Flat-Backlash-MicroDuck"
-                    | "Mjlab-Velocity-Swizzle-Backlash-MicroDuck"
-                    | "Mjlab-RollerCrouch-Flat-Backlash-MicroDuck"
-                    | "Mjlab-BallKickLeft-Flat-Backlash-MicroDuck"
-            )
-        ) && v["task_adapter"] == "hd1910-official0151";
+        let backlash_observations = cdc_standup
+            || matches!(
+                v["task"].as_str(),
+                Some(
+                    "Mjlab-Velocity-Rough-Backlash-MicroDuck"
+                        | "Mjlab-StandUp-Rough-Backlash-MicroDuck"
+                        | "Mjlab-VelStand-Rough-Backlash-MicroDuck"
+                        | "Mjlab-GroundPick-Flat-Backlash-MicroDuck"
+                        | "Mjlab-Velocity-Swizzle-Backlash-MicroDuck"
+                        | "Mjlab-RollerCrouch-Flat-Backlash-MicroDuck"
+                        | "Mjlab-BallKickLeft-Flat-Backlash-MicroDuck"
+                )
+            ) && v["task_adapter"] == "hd1910-official0151";
         let ball_kick = matches!(
             v["task"].as_str(),
             Some("Mjlab-BallKick-Flat-MicroDuck" | "Mjlab-BallKickLeft-Flat-Backlash-MicroDuck")
@@ -291,7 +308,10 @@ impl Contract {
                 )
             );
         if v["schema"] != "microduck-deployment-contract/v1"
-            || (v["task_adapter"] != "hd1910-v1" && !v2_supported && !official_supported)
+            || (v["task_adapter"] != "hd1910-v1"
+                && !v2_supported
+                && !official_supported
+                && !cdc_standup)
             || v["input_dim"] != 61
             || v["output_dim"] != 14
             || v["obs_normalizer"] != "baked_in_onnx"
@@ -391,14 +411,17 @@ impl Contract {
         {
             return Err("unsupported action offset/clip".into());
         }
-        let inference_scale = if official_supported && v["inference_action_scale"].is_null() {
-            1.0
-        } else {
-            number(v["inference_action_scale"].get("value"), "inference scale")?
-        };
+        let inference_scale =
+            if (official_supported || cdc_standup) && v["inference_action_scale"].is_null() {
+                1.0
+            } else {
+                number(v["inference_action_scale"].get("value"), "inference scale")?
+            };
         let training_scale = number(action.get("scale"), "training scale")?;
         if inference_scale != 1.0
-            || (!official_supported && v["inference_action_scale"]["baked_into_onnx"] != false)
+            || (!official_supported
+                && !cdc_standup
+                && v["inference_action_scale"]["baked_into_onnx"] != false)
         {
             return Err("this profile requires inference scale 1.0, outside ONNX".into());
         }
@@ -931,6 +954,62 @@ mod tests {
         bad_filter["action_filter"]["head_alpha"] = serde_json::json!(0.5);
         bad_filter["required_policy_settings"]["head_lowpass"] = serde_json::json!(0.5);
         assert!(Contract::parse(&bad_filter).is_err());
+    }
+    /// Our own stand-up network: direct targets, as trained, under our own adapter name only.
+    #[test]
+    fn cdc_standup_contract_runs_unfiltered_and_only_under_its_own_names() {
+        let path = Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../behavior/getup/policy.onnx"
+        ));
+        let c = Contract::load(path).unwrap();
+        assert_eq!(c.task, "Mjlab-StandUp-Flat-Backlash-MicroDuck-HD1910");
+        assert_eq!(c.slot, "stand");
+        assert_eq!(c.scale, 1.0);
+        assert_eq!(c.training_action_scale, 1.0);
+        assert_eq!(c.ema_old_weight, 0.0);
+        assert_eq!(c.firmware_p, 5);
+        assert!(c.target_filter_passthrough);
+        assert!(c.roller_execution.is_none());
+        assert!(
+            c.home
+                .iter()
+                .zip(DEFAULT_POSITION.iter())
+                .enumerate()
+                .all(|(i, (a, b))| i == MOUTH_INDEX || (a - b).abs() < 1e-9)
+        );
+
+        let v = read_json(&path.with_file_name("deployment-contract.json")).unwrap();
+        for (key, value) in [
+            ("task_adapter", "hd1910-official0151"),
+            ("task", "Mjlab-StandUp-Flat-Backlash-MicroDuck"),
+        ] {
+            let mut bad = v.clone();
+            bad[key] = Value::String(value.into());
+            assert!(Contract::parse(&bad).is_err(), "{key}");
+        }
+        let mut bad = v.clone();
+        bad["actions"]["joint_pos"]["scale"] = serde_json::json!(0.7);
+        assert!(Contract::parse(&bad).is_err());
+        let mut bad = v;
+        bad["action_filter"]["legs_alpha"] = serde_json::json!(0.7);
+        assert!(Contract::parse(&bad).is_err());
+    }
+    /// The other get-up networks kept next to it (v2, v4) still load under their own task names.
+    #[test]
+    fn cdc_standup_older_versions_still_load() {
+        for (dir, task) in [
+            ("getup-v2", "Mjlab-StandUp-Flat-Backlash-MicroDuck-HD1910-Robust-Ftservo"),
+            ("getup-v4", "Mjlab-StandUp-Flat-Backlash-MicroDuck-HD1910-Steady-ObsLag"),
+        ] {
+            let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../behavior")
+                .join(dir)
+                .join("policy.onnx");
+            let c = Contract::load(&path).unwrap();
+            assert_eq!(c.task, task);
+            assert!(c.target_filter_passthrough);
+        }
     }
     #[test]
     fn runtime_curriculum_restores_full_trained_head_commands_without_changing_home() {

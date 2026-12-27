@@ -3,6 +3,15 @@
 "port" = "/dev/ttyS2"
 "protocol" = "feetech"
 "feetech_calibration" = "/etc/robot/feetech-ft5/hd1910-calibration.toml"
+# Joint velocity the policies see (robotd from this repo): "register_delayed" (default, ~38 ms
+# behind, measured 2026-12-18), "register" (~18 ms, near training's 20 ms) or
+# "position_difference" (~10 ms). Changing it needs a robotd restart with the duck limp.
+# "joint_velocity" = "register"   # used with Yanke01 on 2026-12-23; default (register_delayed) otherwise
+# 2026-12-24 16:10: test (user: "test lun"): position difference (~10 ms, like kryakva's position_delta) with the
+# youttiao stand-up; our policies were trained with the register_delayed lag.
+# 16:58: youttiao still thrashed (neck pinned at -90, targets -150..-200): velocity lag is not the cause. Back to the
+# default, which our policies were trained with.
+# "joint_velocity" = "position_difference"
 
 ["control"]
 "hz" = 50
@@ -11,13 +20,125 @@
 "custom_only" = true
 "enabled" = true
 "mode" = "walk"
-"walk" = "/opt/robot/feetech-ft5-r5/models/1cbf8730eadd75a5704332c9f3c10f60/policy.onnx"
+# 12-27 17:55 forward/back acceleration limit 0.8 m/s² (0.6 -> 0 in ~0.75 s): the real walk6r2 recording fell 4 times
+# when the run button was let go (0.6 -> 0 in 0.2 s, pitched forward then over-braked onto its back).
+"accel_vx" = 0.8
+# Replica walk (velstand 9599). Tried on 2026-12-23 and kept in behavior/: walk-yanke01 (/opt/robot/microduck-cdc/models/9d133f3a…),
+# walk-djbob (/opt/robot/microduck-cdc/models/d0370fd0…). User went back to this one with our get-up the same evening.
+# 2026-12-23 22:15: our own velstand (behavior/walk-cdc, run velstand_v1init iteration 2500), trained for our duck.
+# It walks and stands in sim but lost the get-up, so stand_test (v1) still gets the duck up. Replica walk was:
+# "/opt/robot/feetech-ft5-r5/models/1cbf8730eadd75a5704332c9f3c10f60/policy.onnx"
+# 2026-12-24 00:45: stand test of run velstand_warm_2gpu iteration 1250 (behavior/walk-cdc-warm1250): in sim it
+# gets up 100% and stands with less shake than walk-cdc, but does not walk yet. walk-cdc was:
+# "/opt/robot/microduck-cdc/models/580cd642f929754ef3d98df5b650f15d/policy.onnx"
+# 2026-12-24 01:40: run velstand_push_2gpu iteration 3000 (behavior/walk-cdc-push3000): harder pushes in training;
+# in sim gets up 99.6-100%, stands, does not walk yet. Previous (warm 1250):
+# "/opt/robot/microduck-cdc/models/9e466f6fc8dd60663dacaba3b41ee6e3/policy.onnx"
+# 2026-12-24 11:50: run velstand_hand iteration 6249 (behavior/walk-cdc-hand6249): random hand pushes on head and
+# trunk in training; in sim gets up 100%, holds forward/side pushes far better, backward pushes not yet. Previous (push 3000):
+# "/opt/robot/microduck-cdc/models/4f9be531bb0b123d0009198ffbccda32/policy.onnx"
+# 2026-12-24 13:05: hand 6249 kept its head down on the real duck after getting up (neck target -56..-81 deg; in sim
+# the same get-up lifts it to +17), so velstand_hand_faceup 6249 (behavior/walk-cdc-hand-faceup6249). hand 6249 was:
+# "/opt/robot/microduck-cdc/models/40608438d1973497758bd935d3ff8b76/policy.onnx"
+# 2026-12-24 13:10: back to push 3000 (user), hand_faceup 6249 was:
+# "/opt/robot/microduck-cdc/models/8fd844c88976e36eecb200f1d2125ff3/policy.onnx"
+# 2026-12-24 13:40: velstand_hand_faceup iteration 5000 (behavior/walk-cdc-hand-faceup5000) to try; push 3000 was:
+# "/opt/robot/microduck-cdc/models/4f9be531bb0b123d0009198ffbccda32/policy.onnx"
+# 2026-12-24 13:15: velstand_step iteration 5000 (behavior/walk-cdc-step5000): neck kept up, front/back pushes;
+# in sim gets up 100%, trunk back 3 N falls 39% (push 3000: 75%). hand_faceup 5000 (head down on the real duck) was:
+# "/opt/robot/microduck-cdc/models/ddc9fce237af93b948f8b788943f1c2e/policy.onnx"
+# 2026-12-24 afternoon: velstand_ft_2gpu iteration 3750 (behavior/walk-cdc-ft3750): push 3000's recipe with the
+# Feetech servo model, before hand pushes. step 5000 (split stance, threw itself down while standing) was:
+# "/opt/robot/microduck-cdc/models/2e5d020e1a35d1a6e158b27e569d7a32/policy.onnx"
+# 2026-12-24 afternoon: back to push 3000 (user); ft 3750 was:
+# "/opt/robot/microduck-cdc/models/34d599ed8fb17e599fa5c64c448a6d8a/policy.onnx"
+# 2026-12-24 15:00: velstand_p3k_narrow iteration 4500 (behavior/walk-cdc-p3knarrow4500): push 3000 trained on with the
+# Feetech servo model and the narrowed hip-roll zeros; in sim front/back pushes better than push 3000. push 3000 was:
+# "/opt/robot/microduck-cdc/models/4f9be531bb0b123d0009198ffbccda32/policy.onnx"
+# 2026-12-24 16:00: back to push 3000 (user). p3k_narrow 4500 (trained with a +5 deg hip-roll offset) threw itself
+# down about every 4 s on the real duck; it was:
+# "/opt/robot/microduck-cdc/models/706e44cfa40e3197d7deee9d065922e2/policy.onnx"
+# 2026-12-24 16:20: kryakva walk (behavior/walk-kryakva, github.com/AleksWolf/kryakva, HD-1910 P5/D0, their HOME
+# hip pitch 0.371 / ankle 0.366, filter 0.7) to try (user). Its HOME becomes robotd's HOME. push 3000 was:
+# "/opt/robot/microduck-cdc/models/4f9be531bb0b123d0009198ffbccda32/policy.onnx"
+# 2026-12-24 16:40: kryakva flipped the duck over on get-up (trained on servos with ~9x less friction); walk back to
+# push 3000 (HOME back to ours). kryakva walk was:
+# "/opt/robot/microduck-cdc/models/cad89994b9da66a747035166cf933fd8/policy.onnx"
+# 2026-12-24 15:40: velstand_p3k_ft iteration 3500 (behavior/walk-cdc-p3kft3500): push 3000 + 500 iterations with the
+# Feetech servo model (ft 3750's recipe), new hip zeros, no offset; in sim ~push 3000, neck +16. push 3000 was:
+# "/opt/robot/microduck-cdc/models/4f9be531bb0b123d0009198ffbccda32/policy.onnx"
+# 2026-12-24 16:10: p3k_ft 3500 fell 10 times in 3 min; back to push 3000. p3k_ft 3500 was 3f93973e...
+# 2026-12-24 17:15: velstand_p3k_lu_hand_neck 4250 (behavior/walk-cdc-luhandneck4250): push 3000 + 1250 it, luwu servo,
+# hand pushes, neck-low penalty; sim: front pushes far better (trunk 4 N 10% vs 75%), stands +2.6 deg back. push 3000 was:
+# "/opt/robot/microduck-cdc/models/4f9be531bb0b123d0009198ffbccda32/policy.onnx"
+# 17:45: user: its leg swings catch falls; counted: saved 14/21 back, 25/29 front pushes (push 3000 10/14, 12/16). Kept.
+# 19:35: velstand_p3k_lu_faceup 5999 (behavior/walk-cdc-lufaceup5999): push 3000 + 3000 it, luwu, most ground starts
+# face up; sim: get-up 0.48/0.26 s, neck +16, trunk front 4 N 45%. lu_hand_neck 4250 was 81122ef6...
+# 22:30: lufu_lowlag 7998 (behavior/walk-cdc-lufulowlag7998): lu_faceup 5999 + 2000 it with 5-20 ms command lag
+# (real duck ~0-5 ms; 15-80 ms training made standing sway); sim at 5 ms lag: gyro 1.4 deg/s vs 45.6. Was 20c19e1d...
+# 22:40: lufu_lowlag on the real duck: legs chatter 14 deg/step (5999: 7), flipped over backwards after get-up twice. Back to 5999.
+# 12-25 01:45: lufu_midlag 6750 (behavior/walk-cdc-lufumidlag6750): lu_faceup 5999 + 750 it with 10-50 ms command lag
+# (real ~10 ms); sim: get-up 100%, calm standing at 5/10/15 ms, back pushes a bit better than 5999. Was 20c19e1d...
+# 12-25 02:30: back to push 3000 (user wants to try it again; midlag 6750 reacts too hard). Was d28426e4...
+# 12-25 03:25: midlag_calm 8249 (behavior/walk-cdc-midlagcalm8249): midlag 6750 + 1500 it, leg target jumps charged
+# while standing (-1.0); sim: get-up 100%, push reactions about half of 6750's leg jumps. Was push 3000 4f9be531...
+# 12-25 14:15: walk4 4250 (behavior/walk-cdc-walk4-4250): yanke_ft 2999 + mixed commands; starts walking from a
+# stand (fwd/back/turn), sideways weak, front pushes weaker than 8249 (user: "nạp đi"). Was midlag_calm 8249 0c8a49fb...
+# 12-25 15:20: walk5 5500 (behavior/walk-cdc-walk5-5500): walk4 + trunk shells colliding in sim + real fallen-pose
+# resets; sim: up 98-100 % from the real stuck face-up poses (walk4 8-12 %) (user: "nạp đi m"). Was walk4 2df12f78...
+# 12-25 17:50: walk6 7499 (behavior/walk-cdc-walk6-7499): walk5 5500 trained on with the neck and head on the Feetech
+# servo fit (softer, nearer the worn servo 30) (user: "nạp đi"). Was walk5 5500 026a9182...
+# 12-25 20:00: walk7 9998 (behavior/walk-cdc-walk7-9998) = walk6 7499 + 2500 it with getup v1 as teacher while down
+# (neck whip to roll from face-up). Loaded unscored at the user's word ("kéo về cho lên luôn đi, khỏi chấm"). Was walk6 c50f25f5...
+# 12-25 21:40: user: walk4 back in the walk slot while walk8 trains (walk7 stood marching on the real duck, 63 deg/s).
+# stand_test keeps walk7 (rolls over from the side).
+# 12-25 21:55: 8249 as a test: walk4 now marches too (50-75 deg/s, was ~31 this afternoon); 8249 stood at 0.4 deg/s
+# on 12-25 morning, so it tells hardware/zeros (servo 30 swap, right hip roll zero -17 deg) from the walk4-7 line.
+# 12-25 22:05: walk8 12497 (behavior/walk-cdc-walk8-12497) = walk7 + neck servo fit, neck high, head free + neck whip on
+# the back, lag 10-80 ms; in walk and stand_test, unscored on the duck (user: "nạp đi"). Was 8249 (test).
+# 12-26 00:30: walk10 16749 (behavior/walk-cdc-walk10-16749) = walk9 (leg friction/play DR, still-leg cost) + cradle
+# (trunk held where it settles on its back); in walk and stand_test, user: "kéo về nạp lại chạy lun". Was walk8 12497.
+# 12-26 02:00: back to walk4 4250 in walk and stand_test, one network, servo P5/D0 (user: "quay về walk4"; the walk5-11
+# line is set aside). Was walk10 16749.
+# 12-26 03:15 walk4dlag 6500 (walk4 + servo dead band 1-4 deg + lag 10-80 ms); before: walk4 4250 2df12f78e83497a4139bad7b97bd245c
+# 12-26 12:20 walk4e2 9749 (walk4dlag + trunk lock any down pose, still/weak-command costs while not upright, 42 deg, dead band 3-10); before: walk4dlag 6500 cab94155e55e18430301fdfff33516b6
+# 12-26 12:35 walk4e 9749 (35 deg, dead band 2-8). walk4e2 on duck: 3/4 up but standing wobble 75 deg/s rms, user: "tệ"; was 8408808d1d7df2e6cc59ffb7c6d7227d
+# 12-26 13:00 walk4 4250 back in the walk slot to look at its standing wobble (user); stand_test stays getup v1. walk4e 9749 was 0d91f3594367f13bdb2105eb30ef547d.
+# 12-26 13:45 walk5 5500 in walk and stand_test, one model, no getup v1 (user: "nạp bản walk5 ... một model thôi ko có getup"). walk was walk4 4250 2df12f78e83497a4139bad7b97bd245c.
+# 12-26 15:05 walk5p 6500 (walk5 + Pollen smoothness: action rate -1 upright, servo spike/stall costs, 25 % standing, milder DR, encoder bias 1.5 deg) in walk and stand_test. walk5 5500 was 026a9182454a3bcff7e27108aff44153.
+# 12-26 15:45 walk5q 8000 (behavior/walk-cdc-walk5q-8000, head higher, less head shake while walking; user: "đưa t chạy luôn"). walk5p 6500 was ee0cb10f9975f26e64e40b63a2bbbd89.
+# 12-26 22:40 walk5y3 9450 (walk5q + Yanke01 get-up teacher as a cost + one speed + straight drift) in walk slot to test get-up on the real duck (user); stand_test stays Yanke01.
+# 12-26 22:55 back to walk5q 8000: walk5y3 9450 did not get up on the real duck and walked knock-kneed (user: "tệ").
+# 12-26 23:30 Yanke01 in walk too (whole network, user), P5/D18, while the sim is being corrected; walk5q 8000 was 1f7e7890fa7260b7ffd50227ea35245e.
+# 12-26 23:15 walk5q 8000 in walk and stand_test (user: Yanke with other P/D is a workaround, neck stays down or reacts harshly), P5/D0.
+# 12-27 01:05 walk6y3 9000 (walk5q + Yanke01 imitation in every state + limb-floor collision sim + one speed) in walk and stand_test (user: "nạp 9000 đi"). walk5q 8000 was 1f7e7890fa7260b7ffd50227ea35245e.
+# 12-27 13:55 walk6r 12998 (walk6z: even legs + jerk cost, then a fixed 0.5 m/s run command; contract lin_vel_x widened to ±0.6) in walk and stand_test (user: "đi bộ với chạy nạp cho t thử trước đi"). walk6y3 9000 was d32bf4c2b4e02cc46987094fc6e1308b.
+# 12-27 17:25 walk6r2 14997 (walk6r + run command 0.6, run-progress reward, looser jerk cost when running; contract lin_vel_x ±0.6) in walk and stand_test (user: "nạp t chạy thử"). walk6r 12998 was 17337170fa5f7db8dd6537550f59c324.
+# 12-27 21:30 walk6r3 16996 (walk6r2 + calm run: lower jerk slack, clearance + lean penalties when running; contract ±0.6) in walk and stand_test (user: "nạp"), after the zero re-tune. walk6r2 14997 was b868939d9fcfb25ca26fe63530040434.
+"walk" = "/opt/robot/microduck-cdc/models/0ca3e7b00eae10f75e1b3cc1b6b0db3d/policy.onnx"
 "sitstand" = "/opt/robot/feetech-ft5-r5/models/1c94934c6421ec72ed48079cea749668/policy.onnx"
 "stand" = "none"
 "ground_pick" = "/opt/robot/feetech-ft5-r5/models/b14e3a8b56ddbb8d2d831e727774a168/policy.onnx"
-"kick_left" = "/opt/robot/feetech-ft5-r5/models/ee0376c927044cdece056ba1d3e6eac7/policy.onnx"
-"kick_right" = "/opt/robot/feetech-ft5-r5/models/67ad09d82f4865d222a7ae06f250cf9f/policy.onnx"
-"roulade" = "/opt/robot/feetech-ft5-r5/models/59e15d7b04d0c40e9b11b8a70bdecae6/policy.onnx"
+# 12-25 17:50: back to stock (our kick2_left 2498 at 95e7a4098cb1f8b3ef4abd537145be4a went wild from its first step on the real duck and fell; user: "bản stock")
+# 12-25 18:15: our kick3_left 799 (behavior/skill-cdc-kick3-left-799), stock kick fine-tuned on our duck. Falls on the
+# real duck after the kick (walk inherits targets far past the range); kept at the user's word until kick v4. Stock: ee0376c927044cdece056ba1d3e6eac7
+# 12-25 20:00: kick4_left 999 (behavior/skill-cdc-kick4-left-999): trained on the 0.6 s window, ending at HOME; unscored. Was kick3 d3a92575
+"kick_left" = "/opt/robot/microduck-cdc/models/86ad0a9656881bc99576ec9495a70f6b/policy.onnx"
+# 12-25 17:50: back to stock (our kick2_right 1750 at 1c25eb8aed9e08b463114886b372faff went wild from its first step on the real duck and fell; user: "bản stock")
+# 12-25 18:15: our kick3_right 799 (behavior/skill-cdc-kick3-right-799), stock kick fine-tuned on our duck. Falls on the
+# real duck after the kick (walk inherits targets far past the range); kept at the user's word until kick v4. Stock: 67ad09d82f4865d222a7ae06f250cf9f
+# 12-25 20:00: kick4_right 999 (behavior/skill-cdc-kick4-right-999): trained on the 0.6 s window, ending at HOME; unscored. Was kick3 2a277b5e
+"kick_right" = "/opt/robot/microduck-cdc/models/ee998bfd45f5a815f2de6e5926ee077d/policy.onnx"
+# 12-27 14:20 our roulade_y1 5999 (behavior/skill-cdc-roulade-y1-5999, Yanke01 roulade teacher; sim: over the head 39-79 %, ends face-up,
+# never stands by itself; walk6r takes over after 2.5 s and gets up) (user: "nạp mạng lộn nhào t thử lun coi"). Stock: 59e15d7b04d0c40e9b11b8a70bdecae6
+# 12-27 14:40 roulade_dagger (behavior/skill-cdc-roulade-dagger): roulade_y1 5999 distilled from Yanke01 by DAgger (student drives,
+# teacher labels; 14 rounds, 4 deg rms). Sim: inverted 98 %, roll+stand by 2.5 s 53 % (Yanke01 38 %), tucks the legs like the teacher.
+# Real roulade_y1 5999 (12-27 14:15, 7 rolls): went over every time, rose to ~50 deg with straight knees, fell back, walk got up at 3.6 s.
+# 12-27 17:35 roulade_y3 7998 (RL std 0.15 from the DAgger init; sim: 0% roll+up) at the user's ask ("cứ nạp v3 cho t"). roulade_dagger was 78580772e60edd80bd40cd9c2d41abbd.
+# 12-27 17:45 roulade_y4b 8500 (teacher imitation std 0.5, resumed from y1 5999; sim roll+up 52-62 %, up at 1.08 s, tucks ankles/knees) (user: "nạp"). roulade_y3 was 2a0b7e3c0e4666b375659c605bc4dd08.
+# 12-27 23:00 roulade_y5n 10000 (neck on the servo-30 fit); y4b 8500 was a2611d98f0b42f78fc195efa4d9f13a4.
+# 12-27 23:55 roulade_y5n 12000 (straighter roll in the neck-30 sim); y5n 10000 was ab996bcaf73c2edb142898b50c11a965.
+"roulade" = "/opt/robot/microduck-cdc/models/9d5693131662aeb50fcfcb577062ab43/policy.onnx"   # y6 14000 again (12-28 04:00, user: "nạp lại y6 14000 t thử"); y6s 14999 = 3bd5add5572a9679bfdd719edb9292c4, y5n 12000 = 30d1c6195ee2dfa7d83fd88e8d14d5fb
 "gain" = 5
 "action_scale" = 0.7
 "standing_action_scale" = 1.0
@@ -26,7 +147,9 @@
 "ground_pick_gain_ratio" = 1.0
 
 ["safety"]
-"limp_fall" = true
+# 2026-12-24 00:55: off (user). It went limp at ~26° tilt and took the duck from the policy, which is
+# trained to catch a fall and get up by itself (velstand_warm_2gpu): strong backward pushes ended limp.
+"limp_fall" = false
 "battery_empty_shutdown" = false
 
 ["pad"]
@@ -47,18 +170,28 @@
 
 [["policy".skill]]
 name = "roulade"
-duration = 1.0
+# 12-27 14:20: 2.5 s for our roulade_y1 (Yanke01's roll is a 2.5 s episode; ours trained on 5 s from standing). Stock 1.0.
+# 12-27 18:05: tried 1.5 s, user: "ko tốt, mạng này phải hoàn tất lộn nhào để chuyển giao đứng"; 18:10 2.0 s (user: "tầm 2s").
+# 12-27 21:35 back to 2.5 s (user: "roulade cho lại như cữ 2.5").
+# 12-28 01:10 2.0 s (user: "giảm còn 2s"): y5n 12000 stood at ~1.2 s, then re-rolled forward at 2.04-2.56 s in 16/47 rolls.
+# 12-28 03:30 1.45 s (user picked it): y6 14000 is upright at 1.3-1.5 s and starts a second roll at ~1.5 s; at 2.0 s walk
+# got it mid-fall and ran forward (3/3 full rolls, _local/getup/y6_14000_roll_1.jsonl).
+duration = 1.45
 chain = true
 command = [0.0, 0.0, 0.0]
 unwind = [0.0, 0.0, 0.0]
 unwind_s = 0.0
 ["policy".skill.params]
+# The roll fell just short of the feet (2026-12-18). Voltage adaptation shrinks every action by
+# 7.4 V / battery (0.90 on a full 8.2 V pack); 1.08 gives the roll back about its trained size,
+# and P6 instead of the walk's 5 adds some force. Set with the servos at D15; the stock values are 1.0 and no feetech_p.
+# 12-27 14:20: our roulade was trained at servo P5 with no voltage compensation: action_scale 1.0, no feetech_p (stock: 1.08, P6).
 action_scale = 1.0
 gain_ratio = 1.0
 
 [["policy".skill]]
 name = "kick_right"
-path = "/opt/robot/feetech-ft5-r5/models/67ad09d82f4865d222a7ae06f250cf9f/policy.onnx"
+path = "/opt/robot/microduck-cdc/models/ee998bfd45f5a815f2de6e5926ee077d/policy.onnx"
 duration = 0.5
 chain = false
 command = [0.0, 0.0, 0.0]
@@ -69,7 +202,7 @@ action_scale = 1.0
 
 [["policy".skill]]
 name = "kick_left"
-path = "/opt/robot/feetech-ft5-r5/models/ee0376c927044cdece056ba1d3e6eac7/policy.onnx"
+path = "/opt/robot/microduck-cdc/models/86ad0a9656881bc99576ec9495a70f6b/policy.onnx"
 duration = 0.5
 chain = false
 command = [0.0, 0.0, 0.0]
@@ -79,19 +212,8 @@ unwind_s = 0.0
 action_scale = 1.0
 
 [["policy".skill]]
-name = "roller_stand"
-path = "/opt/robot/feetech-ft5-r5/roller/standup/policy.onnx"
-duration = 5.0
-chain = false
-command = [0.0, 0.0, 0.0]
-unwind = [0.0, 0.0, 0.0]
-unwind_s = 0.0
-["policy".skill.params]
-action_scale = 1.0
-
-[["policy".skill]]
 name = "crouch"
-path = "/var/lib/microduck-studio/models/actions/910b52ac938f484e8d21225eea30685a/policy.onnx"
+path = "/var/lib/microduck-studio/models/actions/00f5537ceaa14235b7df9f02fd5734cb/policy.onnx"
 duration = 3.0
 command = [1.0, 0.0, 0.0]
 unwind = [0.0, 0.0, 0.0]
@@ -103,28 +225,99 @@ gain_ratio = 1.0
 
 [["policy".skill]]
 name = "idle_chest"
-path = "/var/lib/microduck-studio/models/actions/5b113ca603f24d238d97910fb760282e/policy.onnx"
+path = "/var/lib/microduck-studio/models/actions/cf457217f1e248ea880320e3cd63ff6f/policy.onnx"
 duration = 3.1
 
 ["policy".skill.params]
 action_scale = 1.0
 gain_ratio = 1.0
 
+# Replica (microduck-replica 2026.12.9) motions, HD-1910, with the values its Studio registers
+# (more_motions.py). Servo P stays the walk contract's (5), the replica default; the handstand
+# run is named kp16, but the replica does not say that is firmware P. The hop's contract wants
+# legs unfiltered; robotd has no per-skill filter, so it gets the global 0.7, as on the replica.
 [["policy".skill]]
-name = "getup"
-path = "/var/lib/duck-dung-day/a481d9f211f31d9476ab1a319fe362a2/policy.onnx"
-duration = 5.0
+name = "hop_stable"
+# 12-25 18:00: our hop (behavior/skill-cdc-hop-2250; sim: trunk up 3.8 cm, 0.32 s airborne, 6-8 % fall), trained with a
+# zero command and unfiltered, hops within 1 s and stands at HOME by 1.5 s (user: "nạp bản nhảy"). Was the replica's
+# /var/lib/microduck-studio/models/actions/0f99bafbf88848f9bc15f4cc09ef63da (1.0 s, command [1, 0, 0], unwind 0.3 s).
+path = "/opt/robot/microduck-cdc/models/82a60ac8fd489579840e9e25968b6440/policy.onnx"
+duration = 1.5
 chain = false
 command = [0.0, 0.0, 0.0]
 unwind = [0.0, 0.0, 0.0]
 unwind_s = 0.0
 ["policy".skill.params]
 action_scale = 1.0
+gain_ratio = 1.0
 
-# The get-up network again, under the one name robotd lets start on a fallen, limp robot (behavior/standup.py).
+# Hold the duck upside down first; it balances by itself, for at most 30 s.
+[["policy".skill]]
+name = "handstand"
+path = "/var/lib/microduck-studio/models/actions/9fb011a83b5c4b9f96a1b71e2ac6c946/policy.onnx"
+duration = 30.0
+chain = false
+command = [0.0, 0.0, 0.0]
+unwind = [0.0, 0.0, 0.0]
+unwind_s = 0.0
+["policy".skill.params]
+action_scale = 1.0
+gain_ratio = 1.0
+
+# The get-up network again (marker for behavior-on-robot.sh), under the one name robotd lets start on a fallen, limp robot (behavior/standup.py).
+# Ours (behavior/getup), put there by deploy/install.sh.
 [["policy".skill]]
 name = "stand_test"
-path = "/var/lib/duck-dung-day/a481d9f211f31d9476ab1a319fe362a2/policy.onnx"
+# 2026-12-24 02:10: the button runs our one network now (same model as "walk", behavior/walk-cdc-push3000), unfiltered
+# like the walk slot; user: v1 should be gone. getup v1 was:
+# "/opt/robot/microduck-cdc/models/6b12ce1a4766d075fc46f75cd42c0d35/policy.onnx"
+# 2026-12-24 11:50: hand 6249, same model as "walk"; before it push 3000 (4f9be531...).
+# 2026-12-24 13:05: hand_faceup 6249 (hand 6249 was 40608438...).
+# 2026-12-24 13:10: back to push 3000 (user); hand_faceup 6249 was 8fd844c8...
+# 2026-12-24 13:40: hand_faceup 5000 (push 3000 was 4f9be531...).
+# 2026-12-24 13:15: step 5000 (hand_faceup 5000 was ddc9fce2...).
+# 2026-12-24 afternoon: ft 3750 (step 5000 was 2e5d020e...).
+# 2026-12-24 afternoon: back to push 3000 (user); ft 3750 was 34d599ed...
+# 2026-12-24 15:00: p3k_narrow 4500 (push 3000 was 4f9be531...).
+# 2026-12-24 16:00: back to push 3000 (user); p3k_narrow 4500 was 706e44cf...
+# 2026-12-24 16:20: kryakva standup (behavior/getup-kryakva), filter 0.7, handed to walk after 0.5 s upright as in
+# their runtime; push 3000 was 4f9be531...
+# 2026-12-24 16:40: youttiao standup-rough-hd1910 (behavior/getup-youttiao, Pollen microduck_rl, episodic 6 s, our
+# HOME) to try (user: "another one"); kryakva standup was d47ab26b...
+# 2026-12-24 15:40: youttiao over-rotated and fell back too; the button runs p3k_ft 3500 (same model as "walk").
+# youttiao was ebfe5deb...
+# 2026-12-24 16:10: youttiao again, now with joint velocity by position difference.
+# 16:58: push 3000 again (youttiao failed with both velocity sources). youttiao was ebfe5deb...
+# 2026-12-24 17:15: lu_hand_neck 4250, the same network as "walk". push 3000 was 4f9be531...
+# 17:45: lu_hand_neck 4250, the same network as "walk": robotd now keeps its last action at the hand-over.
+# 19:35: lu_faceup 5999, the same network as "walk".
+# 22:30: lufu_lowlag 7998, the same network as "walk".
+# 22:40: back to lu_faceup 5999, the same network as "walk".
+# 12-25 01:45: lufu_midlag 6750, the same network as "walk".
+# 12-25 02:30: push 3000, the same network as "walk".
+# 12-25 03:25: midlag_calm 8249, the same network as "walk".
+# 12-25 14:15: kept on midlag_calm 8249 for its 5 s; then the walk slot (walk4 4250) takes over.
+# 12-25 15:20: still 8249 for 5 s; the walk slot is now walk5 5500.
+# 12-25 18:05: walk6 7499 here too, same model as the walk slot: 8249 failed both face-up tries on the real duck
+# (user: "nạp walk6 coi thử"). Was 8249 0c8a49fb...
+# 12-25 20:00: walk7 too (was walk6).
+# 12-26 12:45: getup v1 here to try (user: "bản getup gốc đâu nạp vào thử", picked v1); walk slot stays walk4e 9749.
+# walk4e 9749 was 0d91f3594367f13bdb2105eb30ef547d.
+# 12-26 13:45 walk5 5500, same model as walk (getup v1 was 6b12ce1a4766d075fc46f75cd42c0d35).
+# 12-26 15:05 walk5p 6500, same model as walk.
+# 12-26 15:20 getup v1 again (user), walk5p 6500 was ee0cb10f9975f26e64e40b63a2bbbd89. P15 browned the duck out twice;
+# 16:20 servo file P5/D15 (user: "getupv1 p5d15").
+# 16:45 Yanke01 (behavior/walk-yanke01, HF HD-1910 velstand walk+getup) here (user: "bản getup yanke đâu đưa t"), servo
+# file P6/D5 as when Yanke01 flipped the duck on 12-23 (yanke01_4). getup v1 was 6b12ce1a4766d075fc46f75cd42c0d35.
+# 16:55 servo file P5/D0 (Yanke01 was trained at kp_fw 5, no D): does it still get up? (user: "đổi qua p5d0 thử")
+# 12-26 22:45 walk5y3 9450 here too, same model as walk (user: getup must be walk5y3). Yanke01 was 9d133f3ab68b98e527b57e01697208e7.
+# 12-26 22:55 back to Yanke01 (walk5y3 9450 did not get up).
+# 12-26 23:15 walk5q 8000 here too (whole network, user).
+# 12-27 01:05 walk6y3 9000 here too, same model as walk (user: "nạp 9000 đi").
+# 12-27 13:55 walk6r 12998 here too, same model as walk.
+# 12-27 17:25 walk6r2 14997 here too, same model as walk.
+# 12-27 21:30 walk6r3 16996 here too, same model as walk.
+path = "/opt/robot/microduck-cdc/models/0ca3e7b00eae10f75e1b3cc1b6b0db3d/policy.onnx"
 duration = 5.0
 chain = false
 command = [0.0, 0.0, 0.0]
@@ -132,3 +325,15 @@ unwind = [0.0, 0.0, 0.0]
 unwind_s = 0.0
 ["policy".skill.params]
 action_scale = 1.0
+# standup_hd1910_v1, filtered, handed to the walk policy once upright and still for 0.3 s.
+# Removed and put back on 2026-12-23 (user: "quay về tất cả bản của mình", it got up fine at D15).
+# 2026-12-23 evening: head pulled hard and threw the duck back; head filter 0.5 -> 0.3 (user).
+# 2026-12-24 16:20: kryakva runtime: 0.7 both, standing 0.5 s before walking. Ours (push 3000): 1.0 / 1.0 / 0.3.
+# 2026-12-24 16:40: youttiao standup: Pollen's usual filters (head 0.5, legs 0.7), walk after 0.3 s upright.
+# 2026-12-24 15:40: our network again: unfiltered, walk after 0.3 s upright.
+# 2026-12-24 16:10: youttiao: Pollen's filters (head 0.5, legs 0.7).
+# 16:58: our network: unfiltered.
+# 12-25 02:10: tried legs filter 0.8: robotd refuses a filter that differs from the trained one (deployment.rs). Back to 1.0.
+head_lowpass = 1.0
+legs_lowpass = 1.0
+upright_handover_s = 0.3

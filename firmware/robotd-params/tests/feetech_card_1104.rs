@@ -53,18 +53,27 @@ fn the_1104_card_config_loads_with_nothing_dropped() {
     let kick_right = model("67ad09d82f4865d222a7ae06f250cf9f");
     let roulade = model("59e15d7b04d0c40e9b11b8a70bdecae6");
     assert_eq!(policy.slot(Slot::Walk).as_deref(), Some(walk.as_path()));
-    assert_eq!(policy.slot(Slot::SitStand).as_deref(), Some(sitstand.as_path()));
+    assert_eq!(
+        policy.slot(Slot::SitStand).as_deref(),
+        Some(sitstand.as_path())
+    );
     assert_eq!(policy.slot(Slot::Stand).as_deref(), Some(Path::new("none")));
     assert_eq!(
         policy.slot(Slot::GroundPick).as_deref(),
         Some(ground_pick.as_path())
     );
-    assert_eq!(policy.slot(Slot::KickLeft).as_deref(), Some(kick_left.as_path()));
+    assert_eq!(
+        policy.slot(Slot::KickLeft).as_deref(),
+        Some(kick_left.as_path())
+    );
     assert_eq!(
         policy.slot(Slot::KickRight).as_deref(),
         Some(kick_right.as_path())
     );
-    assert_eq!(policy.slot(Slot::Roulade).as_deref(), Some(roulade.as_path()));
+    assert_eq!(
+        policy.slot(Slot::Roulade).as_deref(),
+        Some(roulade.as_path())
+    );
     assert_eq!(policy.gain, 5);
     assert_eq!(policy.action_scale, Some(0.7));
     assert_eq!(policy.standing_action_scale, 1.0);
@@ -83,7 +92,10 @@ fn the_1104_card_config_loads_with_nothing_dropped() {
     // [[policy.skill]], in the card's order, with every field the card wrote.
     let skills = &policy.skills;
     let names: Vec<&str> = skills.iter().map(|s| s.name.as_str()).collect();
-    assert_eq!(names, ["roulade", "kick_right", "kick_left", "roller_stand"]);
+    assert_eq!(
+        names,
+        ["roulade", "kick_right", "kick_left", "roller_stand"]
+    );
     let roll = &skills[0];
     assert_eq!(roll.path, None, "roulade's path is [policy] roulade");
     assert_eq!(roll.duration, 1.0);

@@ -1,0 +1,29 @@
+{
+ "schema_version": 2,
+ "model_api": 1,
+ "name": "standup_hd1910_v1",
+ "task": "Mjlab-StandUp-Flat-Backlash-MicroDuck-HD1910",
+ "onnx_sha256": "6b12ce1a4766d075fc46f75cd42c0d35b57a980315ebdd9caf8c57fa1850a39f",
+ "obs_len": 61,
+ "action_len": 14,
+ "action_scale": 1.0,
+ "entry_pose": "fallen",
+ "robot": {
+  "model": "microduck",
+  "servos": "hd1910",
+  "control_hz": 50
+ },
+ "command": {
+  "encoding": "constant",
+  "idle": [
+   0,
+   0,
+   0
+  ],
+  "twist": "zeros",
+  "head": "zeros",
+  "body": "zeros"
+ },
+ "training_run": "2026-12-16_17-59-10_finetune_v1",
+ "deployment_verified": false
+}

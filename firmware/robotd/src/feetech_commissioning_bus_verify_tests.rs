@@ -301,8 +301,7 @@ fn bus_verify_ft6_loop_uses_live_readings_and_only_saves_after_tip() {
             std::thread::sleep(Duration::from_micros(200));
         }
     });
-    let dir =
-        std::env::temp_dir().join(format!("microduck-bus-verify-ft6-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("microduck-bus-verify-ft6-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("calibration.toml");
     let mut cal = Calibration::commissioning(JOINT_IDS);

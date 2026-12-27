@@ -1,0 +1,57 @@
+{
+ "schema": "microduck-runtime-commands/v1",
+ "model_sha256": "20c19e1d9da74cf4cfcab3bf1dcdd15322cd07c63d3f0d9880b3bf33e20b3e72",
+ "source_iteration": 5999,
+ "num_steps_per_env": 24,
+ "training_step": 143976,
+ "source_parameters_sha256": {
+  "upstream-params/env.yaml": "7dd666e4515ad91c1512ce2188152a34764830126dc0ede8145d768f851a6027",
+  "upstream-params/agent.yaml": "77e5c6ea815e24c8bab15f8d315a75c1c07e1936b29aabad152218e969fff0d3"
+ },
+ "commands": {
+  "head_pose": [
+   [
+    0.0,
+    0.0
+   ],
+   [
+    0.0,
+    0.0
+   ],
+   [
+    0.0,
+    0.0
+   ],
+   [
+    0.0,
+    0.0
+   ]
+  ],
+  "body_pose": [
+   [
+    0.0,
+    0.0
+   ],
+   [
+    0.0,
+    0.0
+   ],
+   [
+    0.0,
+    0.0
+   ],
+   [
+    0.0,
+    0.0
+   ],
+   [
+    0.0,
+    0.0
+   ],
+   [
+    0.0,
+    0.0
+   ]
+  ]
+ }
+}

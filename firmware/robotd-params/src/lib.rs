@@ -2611,6 +2611,23 @@ pub struct SkillOverrides {
     /// The Dynamixel backend ignores it (its gains go through `gain_ratio`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub feetech_p: Option<u8>,
+
+    /// Target low-pass on the head joints while this skill drives, `filtered = alpha * target +
+    /// (1 - alpha) * previous`, 0 < alpha <= 1. Set, it replaces what the skill's contract or the
+    /// global `[policy] head_lowpass` would apply: an unfiltered export that chatters on the real
+    /// servos can be run filtered, as the walk's uniform profile does. Absent: as before.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub head_lowpass: Option<f64>,
+
+    /// The same, for the ten leg joints.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub legs_lowpass: Option<f64>,
+
+    /// A get-up skill (`stand_test`) hands the robot to the walk policy, balance on, once the
+    /// trunk has been upright (under 10 degrees) and still for this many seconds, instead of
+    /// running out its window and holding HOME. 0 < s <= 5. Absent: the whole window, as before.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub upright_handover_s: Option<f64>,
 }
 
 impl SkillDef {
@@ -3533,6 +3550,34 @@ pub struct Bus {
     pub impact_guard_v_fast: u8,
     /// PWM Fast, % of PWM Limit, at `impact_guard_v_fast` and above.
     pub impact_guard_pwm_fast: u8,
+    /// Native Feetech HD-1910 only: where the policy's joint velocity comes from.
+    ///
+    /// - `register_delayed` (default, as before): the servo's present-speed register, held one
+    ///   more tick so it looks like training's one-step joint_vel lag. Measured on duck-cb6b
+    ///   (2026-12-18) it lags the true velocity by ~38 ms: the register already filters ~18 ms.
+    /// - `register`: the register as read, ~18 ms behind, about what training assumes (20 ms).
+    /// - `position_difference`: (position − last position) / time between reads, ~10 ms behind,
+    ///   same 50 steps/s resolution as the register.
+    pub joint_velocity: JointVelocity,
+}
+
+/// See [`Bus::joint_velocity`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JointVelocity {
+    #[default]
+    RegisterDelayed,
+    Register,
+    PositionDifference,
+}
+impl JointVelocity {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::RegisterDelayed => "register_delayed",
+            Self::Register => "register",
+            Self::PositionDifference => "position_difference",
+        }
+    }
 }
 
 impl Bus {
@@ -3695,6 +3740,7 @@ impl Default for Bus {
             impact_guard_i_hold_ma: 32767,
             impact_guard_v_fast: 7,
             impact_guard_pwm_fast: 40,
+            joint_velocity: JointVelocity::RegisterDelayed,
         }
     }
 }
@@ -4365,6 +4411,30 @@ impl Params {
                 reason: "must be a Feetech firmware P from 1 to 32",
             });
         }
+        for skill in &self.policy.skills {
+            let p = &skill.params;
+            for (key, value) in [
+                ("skill.params.head_lowpass", p.head_lowpass),
+                ("skill.params.legs_lowpass", p.legs_lowpass),
+            ] {
+                if value.is_some_and(|a| !(a.is_finite() && a > 0.0 && a <= 1.0)) {
+                    return Err(ParamsError::Policy {
+                        path: path.display().to_string(),
+                        key,
+                        reason: "must be a filter alpha above 0 and at most 1",
+                    });
+                }
+            }
+            if p.upright_handover_s
+                .is_some_and(|s| !(s.is_finite() && s > 0.0 && s <= 5.0))
+            {
+                return Err(ParamsError::Policy {
+                    path: path.display().to_string(),
+                    key: "skill.params.upright_handover_s",
+                    reason: "must be seconds above 0 and at most 5",
+                });
+            }
+        }
         if let Some((key, reason)) = self.camera_ae.invalid() {
             return Err(ParamsError::CameraAe {
                 path: path.display().to_string(),
@@ -4550,7 +4620,14 @@ const SKILL_KEYS: &[&str] = &[
     "entry_pose",
     "params",
 ];
-const SKILL_PARAMS_KEYS: &[&str] = &["action_scale", "gain_ratio", "feetech_p"];
+const SKILL_PARAMS_KEYS: &[&str] = &[
+    "action_scale",
+    "gain_ratio",
+    "feetech_p",
+    "head_lowpass",
+    "legs_lowpass",
+    "upright_handover_s",
+];
 
 /// [`prune_fields`] for the skill table, which the registry knows only as one entry.
 ///
@@ -5255,6 +5332,9 @@ mod tests {
                 action_scale: Some(1.0),
                 gain_ratio: Some(1.0),
                 feetech_p: Some(16),
+                head_lowpass: Some(0.5),
+                legs_lowpass: Some(0.7),
+                upright_handover_s: Some(0.3),
             },
         };
         let table = toml::Table::try_from(&full).expect("serialises");
@@ -7146,5 +7226,56 @@ mod replica_quiet_defaults_tests {
         crate::edit::set_skill(&path, &skill).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(!text.contains("feetech_p"), "{text}");
+    }
+
+    /// A skill's own target filter and upright hand-over parse, are range-checked, and survive
+    /// the editor; absent, they stay absent.
+    #[test]
+    fn skill_filter_and_upright_handover_parse_and_validate() {
+        let text = "[bus]\nprotocol='feetech'\n[[policy.skill]]\nname='stand_test'\n\
+                    path='/x.onnx'\nduration=5.0\n[policy.skill.params]\nhead_lowpass=0.5\n\
+                    legs_lowpass=0.7\nupright_handover_s=0.3\n";
+        let (p, ignored) = Params::parse(text).unwrap();
+        assert!(ignored.is_empty(), "{ignored:?}");
+        let params = &p.policy.skills[0].params;
+        assert_eq!(
+            (
+                params.head_lowpass,
+                params.legs_lowpass,
+                params.upright_handover_s
+            ),
+            (Some(0.5), Some(0.7), Some(0.3))
+        );
+        assert!(p.validate(Path::new("t.toml")).is_ok());
+        for (from, bad) in [
+            ("head_lowpass=0.5", "head_lowpass=0.0"),
+            ("legs_lowpass=0.7", "legs_lowpass=1.5"),
+            ("upright_handover_s=0.3", "upright_handover_s=0.0"),
+            ("upright_handover_s=0.3", "upright_handover_s=6.0"),
+        ] {
+            let (p, _) = Params::parse(&text.replace(from, bad)).unwrap();
+            assert!(p.validate(Path::new("t.toml")).is_err(), "{bad}");
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("robotd.toml");
+        std::fs::write(&path, "[bus]\nprotocol = 'feetech'\n").unwrap();
+        crate::edit::set_skill(&path, &p.policy.skills[0]).unwrap();
+        let back = Params::load(&path, true).unwrap();
+        assert_eq!(back.policy.skills[0].params, p.policy.skills[0].params);
+
+        let (p, _) = Params::parse(
+            "[bus]\nprotocol='feetech'\n[[policy.skill]]\nname='x'\npath='/x.onnx'\nduration=1.0\n",
+        )
+        .unwrap();
+        let params = &p.policy.skills[0].params;
+        assert_eq!(
+            (
+                params.head_lowpass,
+                params.legs_lowpass,
+                params.upright_handover_s
+            ),
+            (None, None, None)
+        );
     }
 }
