@@ -180,6 +180,20 @@ export class CameraLink {
         let msg;
         try { msg = JSON.parse(event.data); } catch { return; }
         if (!msg || typeof msg !== 'object') return;
+        // Khung nhận diện mediad gửi (media.detections): mỗi nguồn (duck, person, follow) một bộ, toạ độ
+        // trong khung hình đã xoay thẳng, kích thước width × height của chính thông điệp.
+        if (msg.method === 'media.detections') {
+          const d = msg.params || {};
+          if (Number.isFinite(d.width) && d.width > 0 && Number.isFinite(d.height) && d.height > 0 && Array.isArray(d.boxes)) {
+            const boxes = d.boxes.slice(0, 64).filter(b => b && [b.x0, b.y0, b.x1, b.y1].every(Number.isFinite))
+              .map(b => ({ x0: b.x0, y0: b.y0, x1: b.x1, y1: b.y1, score: Number.isFinite(b.score) ? b.score : null,
+                label: typeof b.label === 'string' ? b.label.slice(0, 32) : String(d.source || 'duck') }));
+            const source = typeof d.source === 'string' ? d.source.slice(0, 32) : 'duck';
+            this.update({ detections: { ...(this.state.detections || {}),
+              [source]: { width: d.width, height: d.height, boxes, at: this.now() } } });
+          }
+          return;
+        }
         const info = msg.id === requestId ? msg.result : msg.method === 'media.video' ? msg.params : null;
         if (info && Number.isInteger(info.width) && info.width > 0 && info.width <= 16384 &&
           Number.isInteger(info.height) && info.height > 0 && info.height <= 16384 && [0, 90, 180, 270].includes(info.rotate ?? 0)) {

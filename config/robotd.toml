@@ -368,3 +368,16 @@ action_scale = 1.0
 head_lowpass = 1.0
 legs_lowpass = 1.0
 upright_handover_s = 0.3
+
+# 12-28 (user): look at the stock follow before writing ours. The right leg is broken, so the head only:
+# no walking. Its looks also reach the camera overlay as media.detections (source "follow"), so no separate
+# overlay detector (that would be [person_detector] in /etc/robot/robotd.toml, the file mediad reads).
+[follow]
+# 12-28 15:35 off again: even at 2 looks/s the board sat at 100 C with the CPU throttled to 408 MHz.
+enabled = false
+target = "person"
+head = true
+walk = false
+# The default 8 looks/s while tracking took the board to 99 C in a minute (with mediad and Tailscale); 2/s.
+search_hz = 1.0
+track_hz = 2.0

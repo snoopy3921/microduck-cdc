@@ -271,6 +271,24 @@ test('received data channel sends only media.video and accepts its matching meta
   h.link.stop(); assert.equal(channel.closed, true);
 });
 
+test('media.detections boxes are kept per source and malformed ones are dropped', async () => {
+  const h = harness(); const { pc } = await h.session();
+  const channel = { readyState: 'open', send() {}, close() {} };
+  pc.ondatachannel({ channel }); channel.onopen?.();
+  const boxes = [{ x0: 10, y0: 20, x1: 110, y1: 220, score: 0.81, label: 'person' }, { x0: 'x', y0: 0, x1: 1, y1: 1 }];
+  channel.onmessage({ data: JSON.stringify({ jsonrpc: '2.0', method: 'media.detections',
+    params: { source: 'follow', width: 720, height: 1280, took_ms: 40, boxes } }) });
+  channel.onmessage({ data: JSON.stringify({ jsonrpc: '2.0', method: 'media.detections',
+    params: { source: 'duck', width: 720, height: 1280, boxes: [] } }) });
+  channel.onmessage({ data: JSON.stringify({ jsonrpc: '2.0', method: 'media.detections', params: { source: 'bad', width: 0, height: 1, boxes: [] } }) });
+  const d = h.states.at(-1).detections;
+  assert.deepEqual(Object.keys(d).sort(), ['duck', 'follow']);
+  assert.equal(d.follow.boxes.length, 1);
+  assert.equal(d.follow.boxes[0].label, 'person');
+  assert.equal(d.follow.width, 720);
+  h.link.stop();
+});
+
 test('stopping during SDP cannot send an answer, and reconnect disposes the old connection', async () => {
   const h = harness(); const { ws, pc } = await h.session();
   let release; pc.waitRemote = new Promise(r => { release = r; });

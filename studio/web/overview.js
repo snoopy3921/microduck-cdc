@@ -86,9 +86,31 @@ function CameraView({ video, cam, fit }) {
     <video ref=${video} muted playsInline autoPlay aria-label="Hình từ camera của vịt" class=${cam.state === 'playing' ? 'on' : ''}
       style=${{ objectFit: fit ? 'contain' : 'cover', width: sideways ? '100vh' : '100vw', height: sideways ? '100vw' : '100vh',
         transform: `translate(-50%, -50%) rotate(${rotate}deg)` }}></video>
+    ${cam.state === 'playing' ? html`<${CameraBoxes} detections=${cam.detections} fit=${fit} />` : null}
     ${cam.state !== 'playing' ? html`<div class="cam-empty" role="status">
       <b>${CAMERA[cam.state] || 'Chưa có hình'}</b>${cam.error ? html`<span>${cam.error}</span>` : null}</div>` : null}
   </div>`;
+}
+
+// Khung nhận diện vẽ đè lên hình: toạ độ mediad gửi đã ở khung hình thẳng, nên SVG phủ cả vùng hình và
+// co giãn giống video (contain = meet, cover = slice). Một bộ quá 2,5 s không có tin mới là đã tắt: bỏ.
+const BOX_TIMEOUT_MS = 2500;
+const BOX_LABEL = { person: 'người', duck: 'vịt' };
+function CameraBoxes({ detections, fit }) {
+  const now = performance.now();
+  const sets = Object.entries(detections || {}).filter(([, d]) => now - d.at < BOX_TIMEOUT_MS);
+  if (!sets.length) return null;
+  const { width, height } = sets[0][1];
+  return html`<svg class="cam-boxes" viewBox=${`0 0 ${width} ${height}`} preserveAspectRatio=${fit ? 'xMidYMid meet' : 'xMidYMid slice'}
+    aria-label="Khung nhận diện">
+    ${sets.flatMap(([source, d]) => d.boxes.map((b, i) => {
+      const cls = `${b.label === 'person' ? 'person' : 'duck'}${source === 'follow' ? ' follow' : ''}`;
+      const text = `${BOX_LABEL[b.label] || b.label}${b.score != null ? ` ${Math.round(b.score * 100)}%` : ''}${source === 'follow' ? ' · bám' : ''}`;
+      return html`<g key=${`${source}-${i}`} class=${cls}>
+        <rect x=${b.x0} y=${b.y0} width=${Math.max(0, b.x1 - b.x0)} height=${Math.max(0, b.y1 - b.y0)} />
+        <text x=${b.x0 + 4} y=${b.y0 > 22 ? b.y0 - 6 : b.y1 + 20}>${text}</text></g>`;
+    }))}
+  </svg>`;
 }
 
 // ---------------- ToF ----------------
