@@ -8,6 +8,9 @@ const ROTATE = [[0, '0°'], [90, '90°'], [180, '180°'], [270, '270°']];
 const isOn = (v) => typeof v === 'boolean';
 const RESTART = 'Đang khởi động lại robotd, vài giây…';
 const VIDEO = 'Đang khởi động lại camera, vài giây…';
+const TARGET = [['person', 'Người'], ['duck', 'Vịt'], ['any', 'Cả hai']];
+const RATE = [[1, '1/s'], [2, '2/s'], [4, '4/s'], [8, '8/s']];
+const HOT_C = 95;                // Studio tự tắt Follow từ mức này (studio/cdc_config.py FOLLOW_HOT_C)
 
 function Row({ label, note, busy, error, children }) {
   return html`<div class="row"><div class="row-text"><b>${label}</b>
@@ -29,6 +32,13 @@ function Volume({ value, disabled, onChange }) {
     <output>${draft === 0 ? 'Tắt' : `${draft ?? '—'}%`}</output></div>`;
 }
 
+function followNote(values, camera) {
+  const t = values['board.temp_c'];
+  const temp = t == null ? '' : `Chip đang ${Math.round(t)} °C. `;
+  if (camera === false) return `${temp}Bật camera trước đã.`;
+  return `${temp}Khung nhận diện hiện trên hình ở Tổng quan. Chip tới ${HOT_C} °C thì tự tắt.`;
+}
+
 export function Config({ st, live, onAuth }) {
   const [values, setValues] = useState(null), [power, setPower] = useState({});
   const [busy, setBusy] = useState(null), [error, setError] = useState(null);       // {key, text}: đang đổi / lỗi của dòng nào
@@ -40,6 +50,13 @@ export function Config({ st, live, onAuth }) {
     setPower({ camera: on(camera), tof: on(sensor) });
   };
   useEffect(() => { load(); }, []);
+  useEffect(() => {            // nhiệt độ chip và Follow (có thể vừa bị tự tắt vì nóng): đọc lại mỗi 10 giây
+    const id = setInterval(async () => {
+      const r = await api('/api/config', undefined, 15000).catch(() => ({}));
+      if (r.ok) setValues((v) => v && { ...v, 'board.temp_c': r.values['board.temp_c'], 'follow.enabled': r.values['follow.enabled'] });
+    }, 10000);
+    return () => clearInterval(id);
+  }, []);
 
   const send = async (key, text, path, body, done) => {
     setBusy({ key, text }); setError(null);
@@ -69,6 +86,14 @@ export function Config({ st, live, onAuth }) {
       <${Choice} label="Chất lượng hình" value=${values['media.quality']} options=${QUALITY} disabled=${!!busy} onChange=${set('media.quality', VIDEO)} /><//>
     <${Row} label="Cảm biến ToF" note="Đo khoảng cách phía trước đầu" ...${row('tof')}>
       <${Switch} label="Cảm biến ToF" on=${power.tof} disabled=${!!busy} onChange=${flip('tof')} /><//>
+
+    <h2>Follow</h2>
+    <${Row} label="Follow" note=${followNote(values, power.camera)} ...${row('follow.enabled')}>
+      <${Switch} label="Follow" on=${values['follow.enabled']} disabled=${!!busy || (!values['follow.enabled'] && power.camera === false)} onChange=${set('follow.enabled', 'Đang đổi…')} /><//>
+    <${Row} label="Bám theo" note="Chỉ đầu quay theo, chân gãy nên không đi" ...${row('follow.target')}>
+      <${Choice} label="Bám theo" value=${values['follow.target']} options=${TARGET} disabled=${!!busy} onChange=${set('follow.target', 'Đang đổi…')} /><//>
+    <${Row} label="Nhận diện mỗi giây" note="Càng nhiều đầu quay càng mượt nhưng càng nóng" ...${row('follow.track_hz')}>
+      <${Choice} label="Nhận diện mỗi giây" value=${values['follow.track_hz']} options=${RATE} disabled=${!!busy} onChange=${set('follow.track_hz', 'Đang đổi…')} /><//>
 
     <h2>Loa</h2>
     <${Row} label="Âm lượng" note="Đổi ngay, vịt nhớ cho lần sau" ...${row('audio.volume')}>

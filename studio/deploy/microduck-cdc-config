@@ -40,7 +40,30 @@ KEYS = {
     "safety.battery_empty_shutdown": (ROBOT, (True, False), False, "robotd"),
     "media.quality": (MEDIA, ("1080p30", "720p30", "720p15", "360p30"), "720p30", "mediad"),
     "camera.rotate": (TURN, (0, 90, 180, 270), 90, "mediad"),
+    # robotd re-reads [follow] by itself within a second: no restart. walk is not here on purpose (it stays
+    # whatever the file says, false while the leg is broken); Studio turns enabled off above FOLLOW_HOT_C.
+    "follow.enabled": (ROBOT, (True, False), False, None),
+    "follow.target": (ROBOT, ("person", "duck", "any"), "any", None),
+    "follow.track_hz": (ROBOT, (1.0, 2.0, 4.0, 8.0), 8.0, None),
 }
+THERMAL = ROOT + "/sys/class/thermal"
+
+
+def board_temp():
+    """Hottest thermal zone, deg C (what the kernel throttles on), or None."""
+    temps = []
+    try:
+        for zone in os.listdir(THERMAL):
+            try:
+                with open(f"{THERMAL}/{zone}/temp") as f:
+                    t = int(f.read()) / 1000
+                if t > 0:
+                    temps.append(t)
+            except (OSError, ValueError):
+                pass
+    except OSError:
+        pass
+    return round(max(temps), 1) if temps else None
 
 
 class Refused(Exception):
@@ -285,6 +308,8 @@ def set_value(key, value):
     if key not in KEYS:
         raise Refused("Không có mục cấu hình này.")
     path, allowed, _, unit = KEYS[key]
+    if type(value) is int and all(type(a) is float for a in allowed):
+        value = float(value)                                   # JSON has no 2.0: the page sends 2
     # 1 == True in Python: compare types too
     if not any(type(value) is type(a) and value == a for a in allowed):
         raise Refused("Giá trị không hợp lệ.")
@@ -309,7 +334,8 @@ def main():
             set_value(want["key"], want["value"])
         elif sys.argv[1:] != ["get"]:
             raise Refused("usage: microduck-cdc-config get | set")
-        print(json.dumps({"ok": True, "values": {k: value_of(k) for k in KEYS} | {"servo.zero": servo_zeros(), "standup": standup()}}))
+        print(json.dumps({"ok": True, "values": {k: value_of(k) for k in KEYS} | {"servo.zero": servo_zeros(), "standup": standup(),
+                                                                         "board.temp_c": board_temp()}}))
     except Refused as e:
         print(json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as e:

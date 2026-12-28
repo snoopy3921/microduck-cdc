@@ -1999,6 +1999,7 @@ def build_app(*, auth, robotd, log, web_dir, duck, names=(), state_dir=None, dev
                         if getattr(models, "auto_install_loop", None) is not None else None)
         # 升级后自动装蓝牙录音组件（已经装好就什么都不动）
         voice_task = asyncio.create_task(voice_components.auto_loop())
+        follow_guard = asyncio.create_task(cdc_config.follow_guard_loop(log))    # microduck-cdc: Follow tắt khi chip ≥ 95 °C
         robotd.start()
         if net is not None:
             net.start()
@@ -2020,6 +2021,8 @@ def build_app(*, auth, robotd, log, web_dir, duck, names=(), state_dir=None, dev
             await asyncio.gather(actions_task, return_exceptions=True)
         voice_task.cancel()
         await asyncio.gather(voice_task, return_exceptions=True)
+        follow_guard.cancel()
+        await asyncio.gather(follow_guard, return_exceptions=True)
         if tune_task is not None:
             tune_task.cancel()
         if bat_task is not None:
