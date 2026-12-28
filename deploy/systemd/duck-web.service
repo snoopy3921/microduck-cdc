@@ -1,0 +1,17 @@
+# duck-web: our web page for the duck (Rust, firmware/duck-web; the page is web/). Installed by deploy/web.sh.
+# Runs as radxa, which is in group robot and so reaches /run/robotd.sock; the root-only settings go through
+# `sudo -n microduck-cdc-config set`. Port 8001 while the stock Studio still holds 8000.
+[Unit]
+Description=Microduck web page (duck-web)
+After=network.target robotd.service
+
+[Service]
+User=radxa
+Group=robot
+ExecStart=/opt/robot/microduck-cdc/web/current/duck-web --listen 0.0.0.0:8001 --web-dir /opt/robot/microduck-cdc/web/current/web
+Restart=always
+RestartSec=2
+Nice=5
+
+[Install]
+WantedBy=multi-user.target

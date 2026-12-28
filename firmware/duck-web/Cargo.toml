@@ -1,0 +1,18 @@
+[package]
+name = "duck-web"
+version = "0.1.0"
+edition = "2024"
+description = "Our web page for the duck: serves web/ and talks to robotd, mediad and tofd directly."
+publish = false
+
+[dependencies]
+axum = { version = "0.8.9", features = ["ws"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "io-util", "time", "sync", "process", "fs", "signal"] }
+tower-http = { version = "0.6.11", features = ["fs", "set-header"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+clap = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true, features = ["env-filter"] }
+sha2 = "0.10.9"
+duck-ipc-proto = { path = "../duck-ipc-proto" }
