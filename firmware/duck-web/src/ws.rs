@@ -84,7 +84,7 @@ pub async fn run(mut socket: WebSocket, app: App) {
                 tokio::spawn(async move {
                     let answer = match command(&app, &name, &args).await {
                         Ok(data) => json!({"t": "result", "id": id, "ok": true, "data": data}),
-                        Err(error) => json!({"t": "result", "id": id, "ok": false, "error": error}),
+                        Err(error) => json!({"t": "result", "id": id, "ok": false, "error": vietnamese(error)}),
                     };
                     let _ = done_tx.send(answer);
                 });
@@ -105,6 +105,45 @@ pub async fn run(mut socket: WebSocket, app: App) {
     }
 }
 
+const STANDUP_RUN: &str = "/run/microduck-cdc";
+
+async fn stand_up(r: &crate::robotd::Robotd) -> Result<Value, String> {
+    let run = std::path::Path::new(STANDUP_RUN);
+    if !run.join("standup.json").exists() {
+        // standup.py is not on this duck: home pose first, then the policy
+        r.call(method::ROBOT_INIT, Value::Null, Duration::from_secs(20)).await?;
+        return r.call(method::ROBOT_ENABLE, json!({"on": true}), Duration::from_secs(20)).await;
+    }
+    tokio::fs::write(run.join("stand-now"), b"").await.map_err(|e| format!("không gửi được cho standup: {e}"))?;
+    // standup.py looks every 0.2 s and says what it is doing in standup.json
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    let says = tokio::fs::read_to_string(run.join("standup.json"))
+        .await
+        .ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .and_then(|v| v.get("text").and_then(Value::as_str).map(str::to_owned));
+    Ok(json!({"says": says}))
+}
+
+/// robotd gives its reasons in Chinese; the page speaks Vietnamese.
+pub fn vietnamese(error: String) -> String {
+    if !error.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c)) {
+        return error;
+    }
+    let known = [
+        ("正在回 HOME", "Vịt đang về tư thế HOME, chờ một chút."),
+        ("回 HOME", "Vịt chưa về tư thế HOME: bấm Đứng dậy, vịt tự về HOME rồi giữ thăng bằng."),
+        ("正在关机", "Vịt đang tắt máy."),
+        ("切换模式或加载模型", "Vịt đang đổi chế độ hoặc nạp model, chờ chút rồi bấm lại."),
+        ("卸力", "Motor đang thả lỏng, bấm Đứng dậy trước."),
+    ];
+    known
+        .iter()
+        .find(|(zh, _)| error.contains(zh))
+        .map(|(_, vi)| (*vi).to_owned())
+        .unwrap_or_else(|| "Vịt từ chối lệnh này (lý do ghi trong log robotd).".into())
+}
+
 async fn command(app: &App, name: &str, args: &Value) -> Result<Value, String> {
     let r = &app.robotd;
     let wait = Duration::from_secs(5);
@@ -114,8 +153,9 @@ async fn command(app: &App, name: &str, args: &Value) -> Result<Value, String> {
         "relax" => r.call(method::ROBOT_RELAX, Value::Null, wait).await,
         // power the joints and go to the home pose, no policy
         "stand" => r.call(method::ROBOT_INIT, Value::Null, Duration::from_secs(20)).await,
-        // the walk policy on: it gets up by itself from any side, then balances
-        "walk" => r.call(method::ROBOT_ENABLE, json!({"on": true}), Duration::from_secs(20)).await,
+        // stand up and balance: behavior/standup.py does it (home pose or the get-up skill, then the walk policy),
+        // as Studio's button did; robotd alone refuses the policy until the home pose is reached
+        "walk" => stand_up(r).await,
         "skill" => {
             let skill = args.get("name").and_then(Value::as_str).ok_or("thiếu tên động tác")?;
             r.call(method::ROBOT_DO, json!({"skill": skill}), wait).await
@@ -229,4 +269,21 @@ fn board(h: Option<&Value>) -> Value {
         .map(|l| l > 0)
         .unwrap_or_else(crate::board::throttled);
     json!({"c": c, "throttled": throttled, "hot": c.is_some_and(|c| c >= 75.0)})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::vietnamese;
+
+    fn has_chinese(s: &str) -> bool {
+        s.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c))
+    }
+
+    #[test]
+    fn chinese_reasons_in_vietnamese() {
+        assert_eq!(vietnamese("pin yếu".into()), "pin yếu");
+        assert!(vietnamese("不能进入保持：尚未确认实际 HOME 和直立姿态，请先回 HOME".into()).contains("bấm Đứng dậy"));
+        assert!(vietnamese("正在回 HOME".into()).contains("đang về"));
+        assert!(!has_chinese(&vietnamese("未知".into())));
+    }
 }

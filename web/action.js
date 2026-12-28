@@ -1,5 +1,5 @@
 // Tab Action: bấm vào động tác là vịt làm luôn.
-// "Đứng dậy" bật chính sách đi bộ (tự lật dậy từ mọi phía rồi giữ thăng bằng); "Ngồi xuống" là sit_toggle;
+// "Đứng dậy" nhờ behavior/standup.py (về HOME hoặc tự lật dậy, rồi bật chính sách đi bộ để giữ thăng bằng); "Ngồi xuống" là sit_toggle;
 // các động tác khác là robot.do. Danh sách lấy từ robotd (lệnh skills), robotd tự từ chối nếu không làm được.
 import { html, useState, useEffect } from './vendor/preact-htm.module.js';
 import { link } from './link.js';
@@ -53,7 +53,9 @@ export function Action({ st, live }) {
     setBusy(true); setNote({ text: 'Đang gửi…' });
     const r = x.id === 'stand' ? await link.cmd('walk', {}, 20000) : await link.cmd('skill', { name: x.id }, 6000);
     setBusy(false);
-    setNote(r.ok ? { text: x.id === 'stand' ? 'Đã gửi, vịt sắp động đậy' : `Vịt đang làm: ${x.name}` } : { bad: true, text: r.error || 'Vịt không nhận lệnh này' });
+    // "Đứng dậy" goes to standup.py, which answers with what it is doing ("Chưa đứng: pin yếu", "Đang về HOME"…)
+    const says = r.data?.says;
+    setNote(r.ok ? { bad: /^(Chưa đứng|Bỏ cuộc)/.test(says || ''), text: x.id === 'stand' ? (says || 'Đã gửi, vịt sắp động đậy') : `Vịt đang làm: ${x.name}` } : { bad: true, text: r.error || 'Vịt không nhận lệnh này' });
   };
 
   const img = (x) => (x.image ? html`<img src=${`model/stills/${x.image}.webp`} alt="" />` : html`<span class="ac-noimg"></span>`);
