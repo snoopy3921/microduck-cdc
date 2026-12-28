@@ -1,5 +1,5 @@
 // Tab Config: vài cấu hình hay chỉnh. Tab này không mở camera; đổi góc xoay xong thì xem ở Tổng quan.
-// Đọc/ghi qua /api/config (deploy/microduck-cdc-config); bật tắt camera và ToF qua /api/sensors/power của Studio.
+// Đọc/ghi qua /api/config của duck-web (studio/deploy/microduck-cdc-config), kể cả bật tắt camera (mediad) và ToF (tofd).
 import { html, useState, useEffect } from './vendor/preact-htm.module.js';
 import { api } from './link.js';
 
@@ -43,11 +43,10 @@ export function Config({ st, live, onAuth }) {
   const [values, setValues] = useState(null), [power, setPower] = useState({});
   const [busy, setBusy] = useState(null), [error, setError] = useState(null);       // {key, text}: đang đổi / lỗi của dòng nào
   const load = async () => {
-    const [config, camera, sensor] = await Promise.all(['/api/config', '/api/camera', '/api/tof'].map((p) => api(p, undefined, 15000).catch(() => ({}))));
+    const config = await api('/api/config', undefined, 15000).catch(() => ({}));
     if (config.status === 401) { onAuth(); return; }
     if (config.ok) setValues(config.values); else setError({ key: 'all', text: config.error || 'Không đọc được cấu hình.' });
-    const on = (r) => (r.data?.power ? r.data.power === 'on' : undefined);
-    setPower({ camera: on(camera), tof: on(sensor) });
+    if (config.ok) setPower({ camera: config.values['sensors.camera'], tof: config.values['sensors.tof'] });
   };
   useEffect(() => { load(); }, []);
   useEffect(() => {            // nhiệt độ chip và Follow (có thể vừa bị tự tắt vì nóng): đọc lại mỗi 10 giây
@@ -67,7 +66,9 @@ export function Config({ st, live, onAuth }) {
     setBusy(null);
   };
   const set = (key, text) => (value) => send(key, text, '/api/config', { key, value }, (r) => setValues(r.values));
-  const flip = (kind) => (on) => send(kind, on ? 'Đang bật…' : 'Đang tắt…', '/api/sensors/power', { kind, on }, () => setPower((p) => ({ ...p, [kind]: on })));
+  const flip = (kind) => (on) => send(kind, on ? 'Đang bật…' : 'Đang tắt…', '/api/config', { key: `sensors.${kind}`, value: on }, (r) => {
+    setValues(r.values); setPower({ camera: r.values['sensors.camera'], tof: r.values['sensors.tof'] });
+  });
 
   if (!values) return html`<section class="panel"><p class="panel-wait" role="status">${error?.text || 'Đang đọc cấu hình…'}</p>
     ${error ? html`<button type="button" class="glass" onClick=${() => { setError(null); load(); }}>Đọc lại</button>` : null}</section>`;

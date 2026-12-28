@@ -5,7 +5,7 @@
     echo '{"key": ..., "value": ...}' | sudo microduck-cdc-config set
 
 Installed to /usr/local/sbin by deploy/studio.sh; Studio may run it as root without a password, so it only knows
-the keys in KEYS, standup and servo.zero, checks every value, and puts the old file back if the service does not come up again.
+the keys in KEYS, the sensor switches, standup and servo.zero, checks every value, and puts the old file back if the service does not come up again.
 """
 import fcntl
 import json
@@ -47,6 +47,8 @@ KEYS = {
     "follow.track_hz": (ROBOT, (1.0, 2.0, 4.0, 8.0), 8.0, None),
 }
 THERMAL = ROOT + "/sys/class/thermal"
+# on/off switches for the sensor daemons: started and enabled, or stopped and disabled (so it stays as set after a reboot)
+SENSORS = {"sensors.camera": "mediad", "sensors.tof": "tofd"}
 
 
 def board_temp():
@@ -294,6 +296,16 @@ def standup():
 
 
 def set_value(key, value):
+    if key in SENSORS:
+        if type(value) is not bool:
+            raise Refused("Giá trị không hợp lệ.")
+        unit = SENSORS[key]
+        r = run("systemctl", "enable" if value else "disable", "--now", unit)
+        if r.returncode != 0:
+            raise Refused(f"Không {'bật' if value else 'tắt'} được {unit}: {(r.stderr or '').strip()[:200]}")
+        if key == "sensors.camera" and not value and value_of("follow.enabled") is True:
+            set_value("follow.enabled", False)            # follow without a camera only looks for nothing
+        return
     if key == "standup":
         if type(value) is not bool:
             raise Refused("Giá trị không hợp lệ.")
@@ -335,6 +347,7 @@ def main():
         elif sys.argv[1:] != ["get"]:
             raise Refused("usage: microduck-cdc-config get | set")
         print(json.dumps({"ok": True, "values": {k: value_of(k) for k in KEYS} | {"servo.zero": servo_zeros(), "standup": standup(),
+                                                                         **{k: active(u) for k, u in SENSORS.items()},
                                                                          "board.temp_c": board_temp()}}))
     except Refused as e:
         print(json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))

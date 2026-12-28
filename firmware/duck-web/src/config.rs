@@ -16,7 +16,7 @@ use crate::App;
 
 const TOOL: &str = "/usr/local/sbin/microduck-cdc-config";
 
-async fn run(verb: &str, change: Option<&Value>) -> Value {
+pub async fn run(verb: &str, change: Option<&Value>) -> Value {
     let mut cmd = if verb == "get" {
         Command::new(TOOL)
     } else {

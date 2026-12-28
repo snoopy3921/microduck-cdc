@@ -12,10 +12,10 @@ import { Action } from './action.js';
 import { Move } from './move.js';
 import { Diary } from './diary.js';
 import { Vosk } from './vosk.js';
+import { startCamera } from './camera.js';
 
 const STALE_MS = 3000;          // quá 3 giây không có dữ liệu mới: coi như mất liên lạc
 const CAMERA_RETRY_MS = 4000;
-const query = new URLSearchParams(location.search);
 
 const POSTURE = {
   absent: 'robotd chưa chạy', starting: 'Đang khởi động', commissioning: 'Chế độ hiệu chuẩn', limp: 'Đang thả lỏng',
@@ -25,9 +25,9 @@ const POSTURE = {
 const IMU = { ok: ['Bình thường'], unverified: ['Chưa xác nhận hướng', 'warn'], frozen: ['Bị đứng số liệu', 'bad'], missing: ['Không đọc được', 'bad'] };
 const CAMERA = {
   loading: 'Đang kết nối', connecting: 'Đang kết nối', signaling: 'Đang kết nối', negotiating: 'Đang kết nối', receiving: 'Chờ hình đầu tiên',
-  stopped: 'Đang tạm dừng', pending: 'Chưa làm trên duck-web', hidden: 'Đang tạm dừng', error: 'Mất hình', off: 'Đã tắt', absent: 'Không thấy camera',
+  stopped: 'Đang tạm dừng', hidden: 'Đang tạm dừng', error: 'Mất hình', off: 'Đã tắt', absent: 'Không thấy camera',
 };
-const TOF = { pending: 'Chưa làm trên duck-web', loading: 'Đang kết nối', waiting: 'Chờ số đo', unavailable: 'Không dùng được', error: 'Không đọc được', stale: 'Số đo cũ',
+const TOF = { loading: 'Đang kết nối', waiting: 'Chờ số đo', unavailable: 'Không dùng được', error: 'Không đọc được', stale: 'Số đo cũ',
   hidden: 'Đang tạm dừng', off: 'Đã tắt', absent: 'Không thấy cảm biến' };
 
 const isNum = (v) => typeof v === 'number' && isFinite(v);
@@ -36,10 +36,31 @@ const distance = (mm) => (mm < 1000 ? [num(mm / 10), 'cm'] : [num(mm / 1000, 1),
 
 // ---------------- camera ----------------
 
-// on = false (đang ở tab khác): ngắt hẳn luồng hình, không chỉ giấu đi
-// Camera: duck-web chưa nối WebRTC với mediad (giai đoạn 2)
+// on = false (đang ở tab khác hoặc tab trình duyệt bị ẩn): ngắt hẳn luồng hình, không chỉ giấu đi.
+// Mất hình thì 4 s sau thử lại; camera đang tắt thì 10 s sau xem lại.
+// video: the <video> element itself (state, not a ref), so a re-mounted element gets the stream again
 function useCamera(video, on) {
-  return on ? { state: 'pending' } : { state: 'hidden' };
+  const [cam, setCam] = useState({ state: 'loading' });
+  const [visible, setVisible] = useState(!document.hidden);
+  useEffect(() => {
+    const v = () => setVisible(!document.hidden);
+    document.addEventListener('visibilitychange', v);
+    return () => document.removeEventListener('visibilitychange', v);
+  }, []);
+  useEffect(() => {
+    if (!on || !visible || !video) { setCam({ state: on ? 'hidden' : 'stopped' }); return undefined; }
+    let stop = null, retry = null, alive = true;
+    const go = () => {
+      stop = startCamera(video, (s) => {
+        if (!alive) return;
+        setCam(s);
+        if (s.state === 'error' || s.state === 'off') { stop?.(); retry = setTimeout(go, s.state === 'off' ? 10000 : CAMERA_RETRY_MS); }
+      });
+    };
+    go();
+    return () => { alive = false; clearTimeout(retry); stop?.(); };
+  }, [on, visible, video]);
+  return cam;
 }
 
 function CameraView({ video, cam, fit }) {
@@ -78,9 +99,24 @@ function CameraBoxes({ detections, fit }) {
 
 // ---------------- ToF ----------------
 
-// ToF: duck-web chưa đọc tofd (giai đoạn 2)
+// ToF: duck-web đọc tofd chỉ khi có trang xin ({ tof: true }), gửi từng khung 8 × 8 qua /ws
 function useTof(on) {
-  return on ? { state: 'pending' } : { state: 'hidden' };
+  const [tof, setTof] = useState({ state: 'loading' });
+  useEffect(() => {
+    if (!on) { setTof({ state: 'hidden' }); return undefined; }
+    setTof({ state: 'loading' });
+    let last = 0;
+    const off = link.on((m) => {
+      if (m.t !== 'tof') return;
+      if (!Array.isArray(m.zones)) { setTof({ state: 'waiting' }); return; }
+      last = performance.now();
+      setTof({ state: 'ready', zones: m.zones, nearest_mm: m.nearest_mm });
+    });
+    const stale = setInterval(() => { if (last && performance.now() - last > 3000) setTof((t) => (t.state === 'ready' ? { state: 'stale' } : t)); }, 1000);
+    link.watch({ tof: true });
+    return () => { off(); clearInterval(stale); link.watch({ tof: false }); };
+  }, [on]);
+  return tof;
 }
 
 // 8 × 8 vùng đo: càng gần càng sáng; vùng không có số đo để trống. Thang logarit cố định 5 cm - 2 m: gần thì phân biệt rõ,
@@ -198,7 +234,7 @@ function Login({ onDone }) {
 }
 
 function Overview({ onAuth }) {
-  const video = useRef(null);
+  const [video, setVideo] = useState(null);
   const [st, setSt] = useState(null), [at, setAt] = useState(0), [duck, setDuck] = useState(null);
   const [conn, setConn] = useState('connecting'), [now, setNow] = useState(performance.now());
   const [fitChoice, setFit] = useState(null), [tab, setTab] = useState(tabNow);
@@ -224,7 +260,7 @@ function Overview({ onAuth }) {
   const name = duck?.label || 'Microduck';
   useEffect(() => { document.title = name; }, [name]);
   return html`<main class="view">
-    ${home ? html`<${CameraView} video=${video} cam=${cam} fit=${fit} />` : null}
+    ${home ? html`<${CameraView} video=${setVideo} cam=${cam} fit=${fit} />` : null}
     <header class="top">
       <div class="who"><i class=${running ? 'ok' : 'off'}></i><b>${name}</b>
         <span>${!open ? 'Đang nối lại…' : !live ? 'Chưa có số liệu' : POSTURE[st.posture] || 'Không rõ tư thế'}</span></div>

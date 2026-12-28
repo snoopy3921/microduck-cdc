@@ -32,11 +32,23 @@ pub async fn run(mut socket: WebSocket, app: App) {
     let (done_tx, mut done_rx) = tokio::sync::mpsc::unbounded_channel::<Value>();
     // the table goes only to a page that asked (the Servo tab sends {t: "watch", servo: true})
     let mut servo = false;
+    // the ToF grid likewise ({t: "watch", tof: true} from the Tổng quan tab); sent when a new frame came
+    let mut tof = false;
+    let mut tof_seq = Value::Null;
     loop {
         tokio::select! {
             _ = tick.tick() => {
                 let st = compose(&app.state.borrow(), &app.health.borrow());
                 if socket.send(Message::Text(st.to_string().into())).await.is_err() { break; }
+                if tof {
+                    let frame = app.tof.borrow().fresh(Duration::from_secs(1)).cloned();
+                    let frame = match frame {
+                        Some(f) if f.get("seq") != Some(&tof_seq) => { tof_seq = f["seq"].clone(); f }
+                        Some(_) => continue,
+                        None => json!({"t": "tof", "zones": null}),
+                    };
+                    if socket.send(Message::Text(frame.to_string().into())).await.is_err() { break; }
+                }
             }
             _ = servo_tick.tick(), if servo => {
                 let bus = app.bus.borrow().fresh(STATE_MAX_AGE).map(crate::raw::servo_rows);
@@ -49,10 +61,14 @@ pub async fn run(mut socket: WebSocket, app: App) {
                 let Message::Text(text) = msg else { continue };
                 let Ok(m) = serde_json::from_str::<Value>(&text) else { continue };
                 if m.get("t").and_then(Value::as_str) == Some("watch") {
-                    let want = m.get("servo").and_then(Value::as_bool).unwrap_or(false);
-                    if want != servo {
+                    if let Some(want) = m.get("servo").and_then(Value::as_bool) && want != servo {
                         servo = want;
                         app.servo_watchers.send_modify(|n| if want { *n += 1 } else { *n = n.saturating_sub(1) });
+                    }
+                    if let Some(want) = m.get("tof").and_then(Value::as_bool) && want != tof {
+                        tof = want;
+                        tof_seq = Value::Null;
+                        app.tof_watchers.send_modify(|n| if want { *n += 1 } else { *n = n.saturating_sub(1) });
                     }
                     continue;
                 }
@@ -77,6 +93,9 @@ pub async fn run(mut socket: WebSocket, app: App) {
     }
     if servo {
         app.servo_watchers.send_modify(|n| *n = n.saturating_sub(1));
+    }
+    if tof {
+        app.tof_watchers.send_modify(|n| *n = n.saturating_sub(1));
     }
     if drove {
         let _ = app.robotd.call(method::ROBOT_STOP, Value::Null, Duration::from_secs(2)).await;

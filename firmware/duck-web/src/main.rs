@@ -7,8 +7,13 @@
 mod auth;
 mod board;
 mod config;
+mod diary;
+mod guard;
+mod media;
 mod raw;
 mod robotd;
+mod tof;
+mod voice;
 mod ws;
 
 use std::net::SocketAddr;
@@ -28,13 +33,15 @@ use tower_http::set_header::SetResponseHeaderLayer;
 #[derive(Parser)]
 struct Args {
     /// Address to serve on.
-    #[arg(long, default_value = "0.0.0.0:8001")]
+    #[arg(long, default_value = "0.0.0.0:8000")]
     listen: SocketAddr,
     /// The page: index.html and its modules.
     #[arg(long, default_value = "/opt/robot/microduck-cdc/web/current/web")]
     web_dir: PathBuf,
     #[arg(long, default_value = "/run/robotd.sock")]
     robotd: PathBuf,
+    #[arg(long, default_value = "/run/tofd/tof.sock")]
+    tofd: PathBuf,
     /// "salt:sha256(salt+password)" in hex; no file means no password (LAN and Tailscale only).
     #[arg(long, default_value = "/etc/microduck-web/password")]
     password_file: PathBuf,
@@ -50,6 +57,9 @@ pub struct App {
     pub bus: watch::Receiver<robotd::Latest>,
     /// how many pages watch the servo table; the raw stream runs only while this is above 0
     pub servo_watchers: Arc<watch::Sender<usize>>,
+    /// the head ToF's latest frame, streamed from tofd while some page watches it
+    pub tof: watch::Receiver<robotd::Latest>,
+    pub tof_watchers: Arc<watch::Sender<usize>>,
     pub auth: Arc<auth::Auth>,
 }
 
@@ -67,13 +77,21 @@ async fn main() {
     let (bus_tx, bus) = watch::channel(robotd::Latest::default());
     let (watchers_tx, watchers_rx) = watch::channel(0usize);
     tokio::spawn(raw::stream_bus(args.robotd.clone(), bus_tx, watchers_rx));
+    let (tof_tx, tof) = watch::channel(robotd::Latest::default());
+    let (tof_watch_tx, tof_watch_rx) = watch::channel(0usize);
+    tokio::spawn(tof::stream(args.tofd.clone(), tof_tx, tof_watch_rx));
+    tokio::spawn(guard::run());
     let name = std::fs::read_to_string("/etc/hostname").map(|s| s.trim().to_string()).unwrap_or_else(|_| "Microduck".into());
-    let app = App { name, robotd, state, health, bus, servo_watchers: Arc::new(watchers_tx), auth: Arc::new(auth::Auth::load(&args.password_file)) };
+    let app = App { name, robotd, state, health, bus, servo_watchers: Arc::new(watchers_tx), tof, tof_watchers: Arc::new(tof_watch_tx), auth: Arc::new(auth::Auth::load(&args.password_file)) };
 
     let api = Router::new()
         .route("/api/session", get(auth::session))
         .route("/api/login", axum::routing::post(auth::login))
         .route("/api/config", get(config::get).post(config::set))
+        .route("/api/diary", get(diary::get))
+        .route("/api/vosk", get(voice::get).post(voice::post))
+        .route("/ws-voice", any(voice::ws))
+        .route("/media-ws", any(media::ws))
         .route("/ws", any(ws_upgrade));
     // index.html and the modules change with every install: always ask again (cheap on a LAN)
     let files = Router::new().fallback_service(ServeDir::new(&args.web_dir)).layer(SetResponseHeaderLayer::overriding(
