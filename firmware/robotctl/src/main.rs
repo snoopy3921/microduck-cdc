@@ -4833,6 +4833,8 @@ fn run_policy_skill(
             action_scale: from_manifest.as_ref().and_then(|m| m.action_scale),
             ..Default::default()
         },
+        // Only from the config file: no manifest says when its pose counts as fallen.
+        end_on_fall: None,
     };
 
     robotd_params::edit::set_skill(config, &skill).map_err(|e| Failure::new(exit::FAILED, e))?;

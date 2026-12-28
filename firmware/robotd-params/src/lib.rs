@@ -2503,6 +2503,49 @@ pub struct SkillDef {
     /// What this skill changes about the robot while it runs, and only while it runs.
     #[serde(default)]
     pub params: SkillOverrides,
+
+    /// Ends the window early once the robot has fallen out of the pose the skill holds, so a
+    /// fall hands back to walk at once instead of waiting out `duration`. Absent: the window
+    /// always runs to its end, as every skill did before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_on_fall: Option<FallEnd>,
+}
+
+/// When a holding skill counts as fallen: its pose is an orientation, read from the IMU's
+/// gravity in the body frame.
+///
+/// The skill must first reach the pose — gravity within `reached_deg` of `gravity` — and a fall
+/// is then `fallen_deg` away from it for `fallen_s` in a row. A skill that has not reached it by
+/// `reach_by_s` (0: no limit) also ends, since it is not going to.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FallEnd {
+    /// Body-frame gravity in the held pose, as the policy observes it (standing is about
+    /// `[0, 0, -1]`). Need not be unit length.
+    pub gravity: [f64; 3],
+    pub reached_deg: f64,
+    pub fallen_deg: f64,
+    #[serde(default = "FallEnd::default_fallen_s")]
+    pub fallen_s: f64,
+    #[serde(default)]
+    pub reach_by_s: f64,
+}
+
+impl FallEnd {
+    fn default_fallen_s() -> f64 {
+        0.1
+    }
+
+    /// Degrees between `g` and the held pose's gravity.
+    pub fn off_deg(&self, g: &[f64; 3]) -> f64 {
+        let dot: f64 = g.iter().zip(&self.gravity).map(|(a, b)| a * b).sum();
+        let n = |v: &[f64; 3]| v.iter().map(|x| x * x).sum::<f64>().sqrt();
+        let den = n(g) * n(&self.gravity);
+        if den <= 0.0 {
+            return 0.0;
+        }
+        (dot / den).clamp(-1.0, 1.0).acos().to_degrees()
+    }
 }
 
 /// The pose a skill starts from — what its network was trained from — and so the only pose the
@@ -2954,6 +2997,7 @@ fn fallback_skills() -> Vec<SkillDef> {
         unwind: [0.0; 3],
         unwind_s: 0.0,
         params: SkillOverrides::default(),
+        end_on_fall: None,
     };
     vec![
         // Order is priority, replacing the hardcoded `roulade > kick` precedence.
@@ -2969,6 +3013,7 @@ fn fallback_skills() -> Vec<SkillDef> {
             unwind: [0.0; 3],
             unwind_s: 0.0,
             params: SkillOverrides::default(),
+            end_on_fall: None,
         },
         kick("kick_left", "ball_kick_left.onnx"),
         kick("kick_right", "ball_kick_right.onnx"),
@@ -4619,6 +4664,7 @@ const SKILL_KEYS: &[&str] = &[
     "chain",
     "entry_pose",
     "params",
+    "end_on_fall",
 ];
 const SKILL_PARAMS_KEYS: &[&str] = &[
     "action_scale",
@@ -5336,6 +5382,13 @@ mod tests {
                 legs_lowpass: Some(0.7),
                 upright_handover_s: Some(0.3),
             },
+            end_on_fall: Some(FallEnd {
+                gravity: [0.0, 0.0, 1.0],
+                reached_deg: 20.0,
+                fallen_deg: 40.0,
+                fallen_s: 0.1,
+                reach_by_s: 2.5,
+            }),
         };
         let table = toml::Table::try_from(&full).expect("serialises");
         let mut keys: Vec<&str> = table.keys().map(String::as_str).collect();

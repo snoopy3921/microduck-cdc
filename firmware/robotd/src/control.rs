@@ -261,6 +261,12 @@ struct ActiveSkill {
     /// that lands while the skill runs, and positive at the end of a window means start
     /// another.
     chain: f64,
+    /// Seconds since this window started.
+    elapsed: f64,
+    /// `end_on_fall`: the pose has been reached in this window.
+    reached: bool,
+    /// `end_on_fall`: seconds in a row spent fallen out of the pose.
+    fallen_for: f64,
 }
 
 /// Which half of a skill is running.
@@ -707,6 +713,9 @@ impl Controller {
             phase: SkillPhase::Holding,
             remaining: duration,
             chain: 0.0,
+            elapsed: 0.0,
+            reached: false,
+            fallen_for: 0.0,
         });
         Ok(true)
     }
@@ -860,6 +869,9 @@ impl Controller {
                         phase: SkillPhase::Holding,
                         remaining: def.map_or(0.0, |d| d.duration),
                         chain: 0.0,
+                        elapsed: 0.0,
+                        reached: false,
+                        fallen_for: 0.0,
                         ..active
                     })
                 }
@@ -1142,6 +1154,35 @@ impl Controller {
         if let Some(active) = self.active.as_mut() {
             active.remaining -= dt;
             active.chain = (active.chain - dt).max(0.0);
+            active.elapsed += dt;
+            // `end_on_fall`: a skill that held its pose and fell out of it, or never got there,
+            // hands back now rather than at the end of its window. Ending it also drops the
+            // chain, so a held button does not start it again on the floor.
+            if active.phase == SkillPhase::Holding
+                && let Some(end) = self.skills.skills.get(active.index).and_then(|d| d.end_on_fall)
+            {
+                let off = end.off_deg(&sensors.imu.gravity);
+                if off <= end.reached_deg {
+                    active.reached = true;
+                }
+                active.fallen_for = if active.reached && off >= end.fallen_deg {
+                    active.fallen_for + dt
+                } else {
+                    0.0
+                };
+                let fell = active.reached && active.fallen_for >= end.fallen_s;
+                let never = !active.reached && end.reach_by_s > 0.0 && active.elapsed >= end.reach_by_s;
+                if (fell || never) && active.remaining > 0.0 {
+                    tracing::info!(
+                        elapsed = active.elapsed,
+                        off_deg = off,
+                        reached = active.reached,
+                        "skill ended early by end_on_fall"
+                    );
+                    active.remaining = 0.0;
+                    active.chain = 0.0;
+                }
+            }
         }
         if let Sit::Rising { remaining } = &mut self.sit {
             *remaining -= dt;
@@ -1317,6 +1358,93 @@ mod tests {
             "{seen:?}"
         );
         assert_eq!(seen.last().map(|(l, _)| l.as_str()), Some("walk"));
+    }
+
+    /// `end_on_fall`: a skill that reached its pose and then fell out of it hands back to walk
+    /// at once, long before its window ends; one that never reached it ends at `reach_by_s`.
+    #[test]
+    #[ignore = "requires ONNX Runtime >= 1.23"]
+    fn a_skill_with_end_on_fall_hands_back_when_it_falls() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let walk_dir = tempfile::tempdir().unwrap();
+        for name in [
+            "policy.onnx",
+            "manifest.json",
+            "deployment-contract.json",
+            "deployment-runtime.json",
+            "deployment-execution.json",
+        ] {
+            std::fs::copy(
+                root.join("policies/walk").join(name),
+                walk_dir.path().join(name),
+            )
+            .unwrap();
+        }
+        let skill = root.join("duck-control/tests/fixtures/feedforward.onnx");
+        let policy = Policy::load(
+            &duck_control::policy::PolicyPaths {
+                walk: walk_dir.path().join("policy.onnx"),
+                skills: vec![skill],
+                ..Default::default()
+            },
+            0.05,
+        )
+        .unwrap();
+        let def = robotd_params::SkillDef {
+            name: "headstand".into(),
+            duration: 10.0,
+            end_on_fall: Some(robotd_params::FallEnd {
+                gravity: [-0.276, 0.0, 0.961],
+                reached_deg: 20.0,
+                fallen_deg: 40.0,
+                fallen_s: 0.1,
+                reach_by_s: 2.5,
+            }),
+            ..Default::default()
+        };
+        let mut c = Controller::new(
+            policy,
+            Tuning::default(),
+            SkillTuning {
+                skills: vec![def],
+                ..SkillTuning::default()
+            },
+        );
+        let command = Command::default();
+        let mut s = duck_control::Sensors::default();
+        let mut run = |c: &mut Controller, g: [f64; 3], ticks: usize| -> Vec<String> {
+            s.imu.gravity = g;
+            (0..ticks)
+                .map(|_| c.step(&s, &command, false, 0.02, 1.0).unwrap().label.into_owned())
+                .collect()
+        };
+        let standing = [0.0, 0.0, -1.0];
+        let on_head = [-0.276, 0.0, 0.961];
+        let on_side = [0.0, 0.7, 0.7];
+
+        // Reaches the pose, holds, and falls: walk drives within fallen_s plus a tick or two.
+        assert_eq!(c.start_skill(0), Ok(true));
+        assert!(run(&mut c, standing, 30).iter().all(|l| l == "headstand"));
+        assert!(run(&mut c, on_head, 50).iter().all(|l| l == "headstand"));
+        let after = run(&mut c, on_side, 10);
+        assert_eq!(after[0], "headstand", "{after:?}");
+        assert_eq!(after.last().map(String::as_str), Some("walk"), "{after:?}");
+        assert!(after.iter().filter(|l| *l == "headstand").count() <= 7, "{after:?}");
+
+        // A brief wobble past fallen_deg, shorter than fallen_s, does not end it.
+        assert_eq!(c.start_skill(0), Ok(true));
+        run(&mut c, on_head, 5);
+        run(&mut c, on_side, 3);
+        assert!(run(&mut c, on_head, 20).iter().all(|l| l == "headstand"));
+        c.active.as_mut().unwrap().remaining = 0.0;
+        run(&mut c, on_head, 1);
+
+        // Never reaching the pose ends it at reach_by_s.
+        assert_eq!(c.start_skill(0), Ok(true));
+        let labels = run(&mut c, standing, 140);
+        let held = labels.iter().filter(|l| *l == "headstand").count();
+        assert!((124..=127).contains(&held), "{held}");
+        assert_eq!(labels.last().map(String::as_str), Some("walk"));
     }
 
     /// A contract-less skill under a contracted walk starts, runs about the built-in home at its

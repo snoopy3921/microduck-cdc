@@ -7303,6 +7303,8 @@ fn set_skill_request(
         name: p.name.clone(),
         path,
         duration,
+        // Not editable over IPC: an edit keeps what the config file set.
+        end_on_fall: existing.as_ref().and_then(|s| s.end_on_fall),
         command: p
             .command
             .or(existing.as_ref().map(|s| s.command))
