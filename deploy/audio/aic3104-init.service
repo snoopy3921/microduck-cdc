@@ -1,0 +1,17 @@
+# Replaces the image's /etc/systemd/system/aic3104-init.service (deploy/boot-speed.sh keeps the old one as
+# aic3104-init.service.stock). The user, 2026-12-28: robotd must not wait for the sound card. The stock unit
+# held robotd back 3.2 s at every boot (a fixed 2 s sleep, then 25 amixer processes); this one takes ~0.2 s.
+# Before=robotd stays on purpose: robotd writes [audio] volume (0 = speaker muted) when it starts, and these
+# default levels written after it would turn the speaker back on.
+[Unit]
+Description=TLV320AIC3104 mixer init (microduck-cdc, fast)
+After=systemd-modules-load.service
+Before=robotd.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/microduck-aic3104-init.sh
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

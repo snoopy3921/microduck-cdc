@@ -23,6 +23,9 @@ case "$1" in
     [ -f "$CONF" ] && cp "$CONF" "$OLD"
     mkdir -p "$REL/studio"
     tar -xzf "$HERE/studio.tgz" -C "$REL/studio" --no-same-owner
+    # Bytecode now, as root: Studio runs as radxa and cannot write __pycache__ in this root-owned tree, so without
+    # it every start compiled all 260 files again (imports 10.1 s -> 3.5 s on the duck, 2026-12-28).
+    python3 -m compileall -q -j 4 -x '/web/' "$REL/studio" >/dev/null || echo "compileall failed: Studio still runs, only slower to start" >&2
     chown -R root:root "$REL"; chmod -R u=rwX,go=rX "$REL"
     cp /opt/microduck/software/current/suite-version.json "$REL/"     # Studio reads its suite version next to itself
     sed "s|@RELEASE@|$REL|" "$HERE/zzzzzzzzz-studio-cdc.conf" >"$CONF"; chmod 644 "$CONF"
