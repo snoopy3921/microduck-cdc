@@ -260,9 +260,12 @@ gain_ratio = 1.0
 # (microduck_hd1910_headstand_env_cfg, from roulade_y9 15750, neck torque cost -20). Sim from walk-like starts, lag 10-40 ms:
 # on the head at 0.5 s, 99-100 % held the whole 11.5 s window, 0 % fell, neck/head servo 0.02 Nm mean while holding; when the
 # 10 s window closes walk6r3 takes over and is standing 1.2 s later. A fall before that: the legs go quiet (~4 deg off target).
+# 12-28 22:35 HSLR 20750 replaces HSN 18749: on the duck HSN oscillated and fell after ~2 s, reproduced in sim with
+# observation lag (joint_vel 1-3, IMU 0-2 steps) + action lag 6-14 + the Feetech fit on neck/head (45/48 fell). HSLR is HSN
+# trained on with those lags and action_rate -0.5: same sim with lags 19/192 fell (HSL 19750 26/192), 0 without lags.
 [["policy".skill]]
 name = "headstand"
-path = "/opt/robot/microduck-cdc/models/fa7ff1298df6a4314c7a3d29d73f94e9/policy.onnx"
+path = "/opt/robot/microduck-cdc/models/3d98c6605270c073d893f2e156bc8ba9/policy.onnx"
 duration = 10.0
 chain = false
 command = [0.0, 0.0, 0.0]
@@ -374,10 +377,10 @@ upright_handover_s = 0.3
 # overlay detector (that would be [person_detector] in /etc/robot/robotd.toml, the file mediad reads).
 [follow]
 # 12-28 15:35 off again: even at 2 looks/s the board sat at 100 C with the CPU throttled to 408 MHz.
-enabled = false
+"enabled" = false
 target = "person"
 head = true
 walk = false
 # The default 8 looks/s while tracking took the board to 99 C in a minute (with mediad and Tailscale); 2/s.
 search_hz = 1.0
-track_hz = 2.0
+"track_hz" = 8.0
