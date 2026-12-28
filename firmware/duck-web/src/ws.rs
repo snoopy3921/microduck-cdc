@@ -49,7 +49,11 @@ pub async fn run(mut socket: WebSocket, app: App) {
                 let Message::Text(text) = msg else { continue };
                 let Ok(m) = serde_json::from_str::<Value>(&text) else { continue };
                 if m.get("t").and_then(Value::as_str) == Some("watch") {
-                    servo = m.get("servo").and_then(Value::as_bool).unwrap_or(false);
+                    let want = m.get("servo").and_then(Value::as_bool).unwrap_or(false);
+                    if want != servo {
+                        servo = want;
+                        app.servo_watchers.send_modify(|n| if want { *n += 1 } else { *n = n.saturating_sub(1) });
+                    }
                     continue;
                 }
                 if m.get("t").and_then(Value::as_str) != Some("cmd") { continue; }
@@ -70,6 +74,9 @@ pub async fn run(mut socket: WebSocket, app: App) {
                 if socket.send(Message::Text(answer.to_string().into())).await.is_err() { break; }
             }
         }
+    }
+    if servo {
+        app.servo_watchers.send_modify(|n| *n = n.saturating_sub(1));
     }
     if drove {
         let _ = app.robotd.call(method::ROBOT_STOP, Value::Null, Duration::from_secs(2)).await;

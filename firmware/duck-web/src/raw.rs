@@ -85,13 +85,21 @@ pub fn decode(body: &[u8]) -> Option<Value> {
     r.value(0)
 }
 
-/// Keep `tx` holding the latest `bus` section robotd streams (servo rows and bus counters).
-pub async fn stream_bus(socket: PathBuf, tx: watch::Sender<Latest>) {
+/// Keep `tx` holding the latest `bus` section robotd streams (servo rows and bus counters), but only
+/// while some page watches the servo table (`watchers` > 0): the raw stream is 50 big records a second,
+/// and decoding it for nobody cost a quarter of a core on the duck.
+pub async fn stream_bus(socket: PathBuf, tx: watch::Sender<Latest>, mut watchers: watch::Receiver<usize>) {
     loop {
-        if let Err(e) = stream_once(&socket, &tx).await {
-            tracing::debug!(error = %e, "raw stream ended");
+        if watchers.wait_for(|n| *n > 0).await.map(|_| ()).is_err() {
+            return;
         }
-        tokio::time::sleep(Duration::from_secs(1)).await;
+        tokio::select! {
+            r = stream_once(&socket, &tx) => {
+                if let Err(e) = r { tracing::debug!(error = %e, "raw stream ended"); }
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
+            _ = async { let _ = watchers.wait_for(|n| *n == 0).await; } => {}
+        }
     }
 }
 

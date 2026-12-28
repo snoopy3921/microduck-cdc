@@ -48,6 +48,8 @@ pub struct App {
     pub health: watch::Receiver<robotd::Latest>,
     /// robotd's raw `bus` section: the Servo tab's per-servo rows
     pub bus: watch::Receiver<robotd::Latest>,
+    /// how many pages watch the servo table; the raw stream runs only while this is above 0
+    pub servo_watchers: Arc<watch::Sender<usize>>,
     pub auth: Arc<auth::Auth>,
 }
 
@@ -63,9 +65,10 @@ async fn main() {
     tokio::spawn(robotd.clone().stream_state(10, state_tx));
     tokio::spawn(robotd.clone().poll_health(health_tx));
     let (bus_tx, bus) = watch::channel(robotd::Latest::default());
-    tokio::spawn(raw::stream_bus(args.robotd.clone(), bus_tx));
+    let (watchers_tx, watchers_rx) = watch::channel(0usize);
+    tokio::spawn(raw::stream_bus(args.robotd.clone(), bus_tx, watchers_rx));
     let name = std::fs::read_to_string("/etc/hostname").map(|s| s.trim().to_string()).unwrap_or_else(|_| "Microduck".into());
-    let app = App { name, robotd, state, health, bus, auth: Arc::new(auth::Auth::load(&args.password_file)) };
+    let app = App { name, robotd, state, health, bus, servo_watchers: Arc::new(watchers_tx), auth: Arc::new(auth::Auth::load(&args.password_file)) };
 
     let api = Router::new()
         .route("/api/session", get(auth::session))
