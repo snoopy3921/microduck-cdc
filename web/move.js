@@ -5,7 +5,7 @@
 import { html, useState, useEffect, useRef } from './vendor/preact-htm.module.js';
 import { link } from './link.js';
 
-const WALK = 0.3, RUN = 0.6, TURN = 1.5;          // m/s, m/s, rad/s: tốc độ chính sách đi bộ được train
+const WALK = 0.3, RUN = 0.6, BACK = 0.4, TURN = 2.0;  // m/s, m/s, m/s, rad/s: tốc độ walk7hbt được train
 // mã phím → [hệ số tiến, hệ số quay]; quay dương là sang trái
 const KEYS = { ArrowUp: [1, 0], ArrowDown: [-1, 0], ArrowLeft: [0, 1], ArrowRight: [0, -1], KeyR: [1, 0] };
 const BUTTONS = [['KeyR', '»', 'Chạy'], ['ArrowUp', '↑', 'Đi tới'], ['ArrowLeft', '←', 'Quay trái'], ['ArrowDown', '↓', 'Lùi'], ['ArrowRight', '→', 'Quay phải']];
@@ -25,7 +25,7 @@ export function Move({ st, live }) {
     let fwd = 0, turn = 0;
     for (const code of S.keys.keys()) { fwd += KEYS[code][0]; turn += KEYS[code][1]; }
     const run = S.keys.has('KeyR');
-    return { vx: Math.sign(fwd) * (run ? RUN : WALK), vy: 0, vyaw: Math.sign(turn) * TURN };
+    return { vx: fwd > 0 ? (run ? RUN : WALK) : fwd < 0 ? -BACK : 0, vy: 0, vyaw: Math.sign(turn) * TURN };
   };
   const send = async () => {
     const r = await link.cmd('move', twist(), 2000);
