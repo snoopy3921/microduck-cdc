@@ -24,7 +24,7 @@ if [ "$DO" = install ]; then
     for i in \$(seq 1 30); do curl -sf -o /dev/null http://127.0.0.1:8001/api/session && break; sleep 0.5; done
     if curl -sf -o /dev/null http://127.0.0.1:8001/api/session; then echo installed: \$REL
     else
-      echo 'new duck-web does not answer: going back' >&2; journalctl -u duck-web -n 20 --no-pager >&2
+      echo new duck-web does not answer, going back >&2; journalctl -u duck-web -n 20 --no-pager >&2
       if [ -n \"\$OLD\" ] && [ -d \"\$OLD\" ]; then ln -sfn \$OLD $BASE/current; systemctl restart duck-web; fi; exit 1
     fi
     rm -rf $STAGE"
