@@ -8,7 +8,7 @@ publish = false
 [dependencies]
 axum = { version = "0.8.9", features = ["ws"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "io-util", "time", "sync", "process", "fs", "signal"] }
-tower-http = { version = "0.6.11", features = ["fs", "set-header"] }
+tower-http = { version = "0.6.11", features = ["fs", "set-header", "compression-gzip"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 clap = { workspace = true }

@@ -35,12 +35,15 @@ pub async fn run(mut socket: WebSocket, app: App) {
     // the ToF grid likewise ({t: "watch", tof: true} from the Tổng quan tab); sent when a new frame came
     let mut tof = false;
     let mut tof_seq = Value::Null;
+    let mut ticks: u64 = 0;
     loop {
         tokio::select! {
             _ = tick.tick() => {
                 let st = compose(&app.state.borrow(), &app.health.borrow());
                 if socket.send(Message::Text(st.to_string().into())).await.is_err() { break; }
-                if tof {
+                ticks += 1;
+                // the grid 5 times a second: each frame re-renders the whole overview on a phone
+                if tof && ticks % 2 == 0 {
                     let frame = app.tof.borrow().fresh(Duration::from_secs(1)).cloned();
                     let frame = match frame {
                         Some(f) if f.get("seq") != Some(&tof_seq) => { tof_seq = f["seq"].clone(); f }

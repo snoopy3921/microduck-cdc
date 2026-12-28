@@ -27,6 +27,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get};
 use clap::Parser;
 use tokio::sync::watch;
+use tower_http::compression::CompressionLayer;
 use tower_http::services::ServeDir;
 use tower_http::set_header::SetResponseHeaderLayer;
 
@@ -88,16 +89,19 @@ async fn main() {
         .route("/api/session", get(auth::session))
         .route("/api/login", axum::routing::post(auth::login))
         .route("/api/config", get(config::get).post(config::set))
-        .route("/api/diary", get(diary::get))
+        // a diary file is up to ~40 000 rows of JSON: gzip makes it a few times smaller over Wi-Fi
+        .route("/api/diary", get(diary::get).layer(CompressionLayer::new()))
         .route("/api/vosk", get(voice::get).post(voice::post))
         .route("/ws-voice", any(voice::ws))
         .route("/media-ws", any(media::ws))
         .route("/ws", any(ws_upgrade));
     // index.html and the modules change with every install: always ask again (cheap on a LAN)
-    let files = Router::new().fallback_service(ServeDir::new(&args.web_dir)).layer(SetResponseHeaderLayer::overriding(
-        header::CACHE_CONTROL,
-        HeaderValue::from_static("no-cache"),
-    ));
+    // three.js (1.3 MB) and the duck's meshes (2.9 MB) dominate the first load over the duck's Wi-Fi: serve the .gz
+    // next to a file when there is one (meshes.bin.gz), gzip the rest on the fly
+    let files = Router::new()
+        .fallback_service(ServeDir::new(&args.web_dir).precompressed_gzip())
+        .layer(CompressionLayer::new())
+        .layer(SetResponseHeaderLayer::overriding(header::CACHE_CONTROL, HeaderValue::from_static("no-cache")));
     let router = api.merge(files).with_state(app);
 
     let listener = tokio::net::TcpListener::bind(args.listen).await.expect("cannot listen");
