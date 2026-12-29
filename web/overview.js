@@ -99,6 +99,13 @@ function CameraBoxes({ detections, fit }) {
   </svg>`;
 }
 
+// detectd's rate and time a look, while its boxes are fresh: " · nhận diện 30/s, 17 ms"
+function looks(cam) {
+  const d = cam.detections?.detect;
+  if (!d || performance.now() - d.at > BOX_TIMEOUT_MS || !isNum(d.hz)) return '';
+  return ` · nhận diện ${num(d.hz)}/s${isNum(d.took) ? `, ${num(d.took)} ms` : ''}`;
+}
+
 // ---------------- ToF ----------------
 
 // ToF: duck-web đọc tofd chỉ khi có trang xin ({ tof: true }), gửi từng khung 8 × 8 qua /ws
@@ -207,7 +214,7 @@ function Tiles({ st, live, cam, tof }) {
     <${Tile} label="Servo" ...${isNum(sv.online) ? { value: sv.online, unit: `/ ${sv.total ?? 15}`, kind: lost ? 'bad' : null,
       note: lost ? `Mất: ${(sv.stale || []).join(', ')}` : sv.hottest ? html`Nóng nhất ${num(sv.hottest.c)} °C, <span>${sv.hottest.name}</span>` : '' } : off} />
     <${Tile} label="IMU" ...${imu ? { value: isNum(s.tilt_deg) ? `${num(s.tilt_deg)}°` : '—', unit: 'nghiêng', note: imu[0], kind: imu[1] } : off} />
-    <${Tile} label="Camera" ...${cam.state === 'playing' ? { value: isNum(cam.fps) ? num(cam.fps) : '—', unit: 'fps', note: `${cam.width} × ${cam.height}` }
+    <${Tile} label="Camera" ...${cam.state === 'playing' ? { value: isNum(cam.fps) ? num(cam.fps) : '—', unit: 'fps', note: `${cam.width} × ${cam.height}${looks(cam)}` }
       : { value: '—', note: CAMERA[cam.state] || 'Chưa có hình', kind: cam.state === 'error' ? 'bad' : null }} />
     <${Tile} label="ToF" ...${tof.state === 'ready' ? near ? { value: near[0], unit: near[1], note: 'Vật gần nhất' } : { value: '—', note: 'Không có vật trong tầm đo' }
       : { value: '—', note: TOF[tof.state] || 'Không đọc được', kind: tof.state === 'error' ? 'bad' : null }} />

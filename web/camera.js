@@ -1,7 +1,8 @@
 // Camera của vịt qua WebRTC. Báo hiệu đi qua /media-ws của duck-web (chuyển tiếp tới máy chủ báo hiệu của mediad
 // trên vịt), còn hình thì đi thẳng từ vịt tới trình duyệt, do bộ mã hoá phần cứng của mediad nén.
 // Giao thức báo hiệu của mediad (webrtcsink): welcome → list → startSession → peer (offer/answer, ice) → endSession.
-// Qua kênh dữ liệu: hỏi media.video (kích thước, góc xoay), nhận media.detections (khung nhận diện).
+// Qua kênh dữ liệu: hỏi media.video (kích thước, góc xoay), nhận media.detections (khung nhận diện của mediad).
+// Khung người của detectd thì duck-web gửi theo chính socket báo hiệu: { type: 'microduck.detections', ... }.
 //
 // startCamera(video, onUpdate) → hàm dừng. onUpdate nhận { state, error?, fps?, width?, height?, metadata?, detections? }.
 // state: connecting → signaling → negotiating → receiving → playing; hoặc off (camera đang tắt), error.
@@ -38,19 +39,20 @@ export function startCamera(video, onUpdate) {
     } else if (now - lastNew > 10000) fail('Không nhận được hình mới.');
   }
 
+  function onDetections(d) {
+    if (!(d && d.width > 0 && d.height > 0 && Array.isArray(d.boxes))) return;
+    const source = typeof d.source === 'string' ? d.source.slice(0, 32) : 'duck';
+    const boxes = d.boxes.slice(0, 64).filter((b) => b && [b.x0, b.y0, b.x1, b.y1].every(Number.isFinite))
+      .map((b) => ({ x0: b.x0, y0: b.y0, x1: b.x1, y1: b.y1, score: Number.isFinite(b.score) ? b.score : null,
+        label: typeof b.label === 'string' ? b.label.slice(0, 32) : source }));
+    update({ detections: { ...(st.detections || {}), [source]: { width: d.width, height: d.height, boxes, at: performance.now(),
+      hz: Number.isFinite(d.hz) ? d.hz : null, took: Number.isFinite(d.took_ms) ? d.took_ms : null } } });
+  }
+
   function onData(ev) {
     if (typeof ev.data !== 'string' || ev.data.length > 65536) return;
     let m; try { m = JSON.parse(ev.data); } catch { return; }
-    if (m?.method === 'media.detections') {
-      const d = m.params || {};
-      if (!(d.width > 0 && d.height > 0 && Array.isArray(d.boxes))) return;
-      const source = typeof d.source === 'string' ? d.source.slice(0, 32) : 'duck';
-      const boxes = d.boxes.slice(0, 64).filter((b) => b && [b.x0, b.y0, b.x1, b.y1].every(Number.isFinite))
-        .map((b) => ({ x0: b.x0, y0: b.y0, x1: b.x1, y1: b.y1, score: Number.isFinite(b.score) ? b.score : null,
-          label: typeof b.label === 'string' ? b.label.slice(0, 32) : source }));
-      update({ detections: { ...(st.detections || {}), [source]: { width: d.width, height: d.height, boxes, at: performance.now() } } });
-      return;
-    }
+    if (m?.method === 'media.detections') { onDetections(m.params); return; }
     const info = m?.id === 'video-info' ? m.result : m?.method === 'media.video' ? m.params : null;
     if (info && info.width > 0 && info.height > 0 && [0, 90, 180, 270].includes(info.rotate ?? 0)) {
       update({ metadata: { width: info.width, height: info.height, rotate: info.rotate ?? 0 } });
@@ -108,9 +110,11 @@ export function startCamera(video, onUpdate) {
   ws.onmessage = (ev) => { chain = chain.then(() => handle(ev.data)); };
   async function handle(data) {
     if (stopped) return;
+    if (data.length > 65536) return;
     let m; try { m = JSON.parse(data); } catch { return; }
     try {
-      if (m.type === 'welcome') send({ type: 'list' });
+      if (m.type === 'microduck.detections') onDetections(m);
+      else if (m.type === 'welcome') send({ type: 'list' });
       else if (m.type === 'list') {
         // mediad's own camera; a remote or bridged producer can be listed too
         const producer = (m.producers || []).find((p) => p?.meta && (!p.meta.kind || p.meta.kind === 'microduck')) || (m.producers || [])[0];
