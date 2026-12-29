@@ -1,4 +1,4 @@
-// Tab Di chuyển: lái vịt bằng 4 phím mũi tên (hoặc bấm giữ các nút trên màn hình).
+// Lái vịt bằng 4 phím mũi tên (hoặc bấm giữ các nút trên màn hình); nằm nổi trên Tổng quan (compact).
 // ↑ đi tới, ↓ lùi, ← quay trái, → quay phải, giữ R (hoặc ») để chạy.
 // Đang giữ phím: gửi lệnh move { vx, vy, vyaw } 10 lần/giây; buông hết: gửi stop. robotd tự dừng nếu
 // lâu không có lệnh, và duck-web gửi stop khi trang đóng giữa chừng.
@@ -12,7 +12,7 @@ const BUTTONS = [['KeyR', '»', 'Chạy'], ['ArrowUp', '↑', 'Đi tới'], ['Ar
 const SEND_MS = 100, KEY_STALE_MS = 1000;
 const DRIVING = ['policy', 'walking'];
 
-export function Move({ st, live }) {
+export function Move({ st, live, compact = false }) {
   const [held, setHeld] = useState([]);
   const [note, setNote] = useState(null), [busy, setBusy] = useState(false);
   const S = useRef({ keys: new Map(), pointer: new Set(), timer: null, moving: false, alive: true, usable: false }).current;
@@ -105,11 +105,16 @@ export function Move({ st, live }) {
   const state = !live ? 'Chưa có số liệu từ vịt' : driving ? 'Đang giữ thăng bằng, lái được'
     : posture === 'limp' ? 'Vịt đang thả lỏng' : 'Vịt chưa giữ thăng bằng';
   const n = (v) => String(v).replace('.', ',');
+  if (compact) return html`<section class="mv-float" aria-label="Di chuyển">
+    <div class="mv-pad">${BUTTONS.map(btn)}</div>
+    ${S.usable ? null : html`<button type="button" class="mv-start" disabled=${busy || !live} onClick=${start}>${busy ? 'Đang bật…' : 'Bắt đầu đi'}</button>`}
+    <p class=${`mv-note${note?.bad ? ' mv-bad' : ''}`} role="status">${note?.text || (S.usable ? 'Giữ ↑ ↓ ← → hoặc nút, R để chạy' : state)}</p>
+  </section>`;
   return html`<section class="panel mv" aria-label="Di chuyển">
     <h2>Di chuyển</h2>
     <p class=${`mv-state${S.usable ? ' ok' : ''}`}>${state}</p>
     <div class="mv-pad">${BUTTONS.map(btn)}</div>
-    <div class="row"><div class="row-text"><b>Tốc độ</b><span>Cố định: đi ${n(WALK)} m/s, chạy (giữ » hoặc phím R) ${n(RUN)} m/s, quay ${n(TURN)} rad/s</span></div></div>
+    <div class="row"><div class="row-text"><b>Tốc độ</b><span>Cố định: đi ${n(WALK)} m/s, lùi ${n(BACK)} m/s, chạy (giữ » hoặc phím R) ${n(RUN)} m/s, quay ${n(TURN)} rad/s</span></div></div>
     <div class="row"><div class="row-text"><b>Bắt đầu đi</b><span>Bật chính sách đi bộ: vịt tự lật dậy rồi giữ thăng bằng, phím mũi tên mới có tác dụng</span></div>
       <button type="button" class="mv-start" disabled=${busy || !live || driving} onClick=${start}>${driving ? 'Đang bật' : busy ? 'Đang bật…' : 'Bắt đầu đi'}</button></div>
     <p class=${`panel-note${note?.bad ? ' mv-bad' : ''}`} role="status">${note?.text || 'Giữ ↑ ↓ ← → trên bàn phím hoặc bấm giữ các nút. Buông ra là vịt dừng. Space hoặc nút Thả lỏng để dừng hẳn.'}</p>

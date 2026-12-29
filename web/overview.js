@@ -1,4 +1,5 @@
-// Trang chính. Tab Tổng quan: hình camera phủ kín màn hình, số liệu nổi trong suốt lên trên. Các tab khác không mở camera và ToF.
+// Trang chính. Tab Tổng quan: hình camera phủ kín màn hình, số liệu và nút lái nổi trong suốt lên trên. Các tab khác không mở ToF;
+// camera thì giữ thêm CAMERA_LINGER_MS sau khi rời Tổng quan, vì mediad tắt hẳn cảm biến khi không còn ai xem và bật lại mất 1-2 s.
 //
 // Backend là duck-web (Rust, firmware/duck-web): trạng thái và lệnh qua /ws (link.js), 10 lần/giây.
 // Vịt 3D vẽ bằng duck3d.js.
@@ -16,6 +17,7 @@ import { startCamera } from './camera.js';
 
 const STALE_MS = 3000;          // quá 3 giây không có dữ liệu mới: coi như mất liên lạc
 const CAMERA_RETRY_MS = 4000;
+const CAMERA_LINGER_MS = 60000;
 
 const POSTURE = {
   absent: 'robotd chưa chạy', starting: 'Đang khởi động', commissioning: 'Chế độ hiệu chuẩn', limp: 'Đang thả lỏng',
@@ -63,10 +65,10 @@ function useCamera(video, on) {
   return cam;
 }
 
-function CameraView({ video, cam, fit }) {
+function CameraView({ video, cam, fit, hidden }) {
   const rotate = cam.metadata?.rotate || 0;      // góc do mediad báo: đặt bằng deploy/camera.sh, không sửa ở đây
   const sideways = rotate === 90 || rotate === 270;
-  return html`<div class="cam">
+  return html`<div class="cam" hidden=${hidden}>
     <video ref=${video} muted playsInline autoPlay aria-label="Hình từ camera của vịt" class=${cam.state === 'playing' ? 'on' : ''}
       style=${{ objectFit: fit ? 'contain' : 'cover', width: sideways ? '100vh' : '100vw', height: sideways ? '100vw' : '100vh',
         transform: `translate(-50%, -50%) rotate(${rotate}deg)` }}></video>
@@ -217,7 +219,7 @@ function Tiles({ st, live, cam, tof }) {
 
 // ---------------- trang ----------------
 
-const TABS = [['', 'Tổng quan'], ['move', 'Di chuyển'], ['action', 'Action'], ['servo', 'Servo'], ['diary', 'Nhật ký'], ['vosk', 'Vosk'], ['config', 'Config']];         // [phần sau dấu # trên thanh địa chỉ, tên]
+const TABS = [['', 'Tổng quan'], ['action', 'Action'], ['servo', 'Servo'], ['diary', 'Nhật ký'], ['vosk', 'Vosk'], ['config', 'Config']];         // [phần sau dấu # trên thanh địa chỉ, tên]
 const tabNow = () => { const t = location.hash.replace(/^#\/?/, ''); return TABS.some(([id]) => id === t) ? t : ''; };
 
 function Login({ onDone }) {
@@ -239,7 +241,14 @@ function Overview({ onAuth }) {
   const [conn, setConn] = useState('connecting'), [now, setNow] = useState(performance.now());
   const [fitChoice, setFit] = useState(null), [tab, setTab] = useState(tabNow);
   const home = tab === '';
-  const cam = useCamera(video, home), tof = useTof(home);
+  // rời Tổng quan: camera còn chạy CAMERA_LINGER_MS (hình ẩn đi), quay lại trong lúc đó là có hình ngay
+  const [camOn, setCamOn] = useState(home);
+  useEffect(() => {
+    if (home) { setCamOn(true); return undefined; }
+    const t = setTimeout(() => setCamOn(false), CAMERA_LINGER_MS);
+    return () => clearTimeout(t);
+  }, [home]);
+  const cam = useCamera(video, home || camOn), tof = useTof(home);
   // Hình dọc (xoay 90/270) mà phủ kín màn hình ngang thì mất khoảng 2/3 hình: mặc định hiện trọn
   const fit = fitChoice ?? [90, 270].includes(cam.metadata?.rotate);
   useEffect(() => {
@@ -260,7 +269,7 @@ function Overview({ onAuth }) {
   const name = duck?.label || 'Microduck';
   useEffect(() => { document.title = name; }, [name]);
   return html`<main class="view">
-    ${home ? html`<${CameraView} video=${setVideo} cam=${cam} fit=${fit} />` : null}
+    ${home || camOn ? html`<${CameraView} video=${setVideo} cam=${cam} fit=${fit} hidden=${!home} />` : null}
     <header class="top">
       <div class="who"><i class=${running ? 'ok' : 'off'}></i><b>${name}</b>
         <span>${!open ? 'Đang nối lại…' : !live ? 'Chưa có số liệu' : POSTURE[st.posture] || 'Không rõ tư thế'}</span></div>
@@ -269,8 +278,9 @@ function Overview({ onAuth }) {
         ${home && cam.state === 'playing' ? html`<button class="glass" onClick=${() => setFit(!fit)}>${fit ? 'Phủ kín' : 'Hiện trọn hình'}</button>` : null}
         <${StopButton} st=${st} open=${open} /></div>
     </header>
-    ${tab === 'config' ? html`<${Config} st=${st} live=${running} onAuth=${onAuth} />` : tab === 'diary' ? html`<${Diary} onAuth=${onAuth} />` : tab === 'vosk' ? html`<${Vosk} onAuth=${onAuth} />` : tab === 'action' ? html`<${Action} st=${st} live=${running} onAuth=${onAuth} />` : tab === 'move' ? html`<${Move} st=${st} live=${running} />` : tab === 'servo' ? html`<${Servos} st=${st} live=${running} onAuth=${onAuth} />` : html`
+    ${tab === 'config' ? html`<${Config} st=${st} live=${running} onAuth=${onAuth} />` : tab === 'diary' ? html`<${Diary} onAuth=${onAuth} />` : tab === 'vosk' ? html`<${Vosk} onAuth=${onAuth} />` : tab === 'action' ? html`<${Action} st=${st} live=${running} onAuth=${onAuth} />` : tab === 'servo' ? html`<${Servos} st=${st} live=${running} onAuth=${onAuth} />` : html`
       <${Pose} st=${st} live=${running} />
+      <${Move} st=${st} live=${running} compact />
       ${tof.state === 'ready' ? html`<${TofGrid} tof=${tof} />` : null}
       <${Tiles} st=${st} live=${live} cam=${cam} tof=${tof} />`}
   </main>`;
