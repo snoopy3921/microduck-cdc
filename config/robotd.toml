@@ -379,10 +379,14 @@ upright_handover_s = 0.3
 # overlay detector (that would be [person_detector] in /etc/robot/robotd.toml, the file mediad reads).
 [follow]
 # 12-28 15:35 off again: even at 2 looks/s the board sat at 100 C with the CPU throttled to 408 MHz.
-"enabled" = false
+# 12-29 on with the fan (51-55 C at 8 looks/s).
+"enabled" = true
 target = "person"
 head = true
-walk = false
+# 12-29 walk on with walk7hbt, at most the trained speeds (0.3 forward, 1.0 half turn).
+walk = true
+vx_max = 0.3
+vyaw_max = 1.0
 # The default 8 looks/s while tracking took the board to 99 C in a minute (with mediad and Tailscale); 2/s.
 search_hz = 1.0
 "track_hz" = 8.0
