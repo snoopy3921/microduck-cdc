@@ -8,5 +8,7 @@ echo rkisp-vir0 > /sys/bus/platform/drivers/rkisp/unbind
 echo csi2-dphy0 > /sys/bus/platform/drivers/rockchip-csi2-dphy/unbind
 echo csi2-dphy0 > /sys/bus/platform/drivers/rockchip-csi2-dphy/bind
 echo rkisp-vir0 > /sys/bus/platform/drivers/rkisp/bind
-for i in $(seq 1 30); do media-ctl -d /dev/media0 -p 2>/dev/null | grep -q "entity.*m00_b_imx219" && { echo "camera linked"; exit 0; }; sleep 0.1; done
+# rkaiq_3A (colour: white balance, colour matrix, gamma, lens shading) attached to the ISP before this, at sysinit,
+# with no camera on it: started again, it reads the camera's mode (its ExecStartPre pins it) and restarts mediad.
+for i in $(seq 1 30); do media-ctl -d /dev/media0 -p 2>/dev/null | grep -q "entity.*m00_b_imx219" && { echo "camera linked"; systemctl --no-block restart rkaiq_3A.service; exit 0; }; sleep 0.1; done
 echo "camera not linked"; exit 1

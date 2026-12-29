@@ -6,6 +6,8 @@
 #   boot, stops the built-in driver (initcall_blacklist on the extlinux append line, the old file kept as
 #   extlinux.conf.before-imx219cdc) and enables imx219-cdc-link.service, which rebinds the CSI D-PHY and
 #   the ISP once the module has the camera (the ISP stops waiting for it before modules load). Reboot after.
+#   It also gives rkaiq's IQ files (/etc/iqfiles/imx219_*.json, symlinks kept as .symlink-before-mediad-cdc)
+#   lens-shading tables for 1640x1232 (iq_add_binned.py): without them rkaiq makes every picture black.
 # rollback: back to the built-in driver. Reboot after.
 # Never rmmod imx219_cdc while the camera is linked: the kernel oopses in v4l2_async_register_subdev.
 set -euo pipefail
@@ -26,12 +28,19 @@ if [ "$DO" = install ]; then
     systemctl daemon-reload; systemctl enable imx219-cdc-link.service
     cp -n $EXT $EXT.before-imx219cdc
     grep -q initcall_blacklist=imx219_i2c_driver_init $EXT || sed -i \"s|^\\(  append .*\\)\\\$|\\1 initcall_blacklist=imx219_i2c_driver_init|\" $EXT
-    grep append $EXT; rm -rf $STAGE"
+    grep append $EXT
+    for m in rpi-camera-v2 RADXA-CAMERA-8M; do
+      L=/etc/iqfiles/imx219_\${m}_default.json; SRC=\$(readlink -f \$L)
+      [ -L \$L ] && cp -P \$L /etc/iqfiles/.imx219_\${m}_default.json.symlink-before-mediad-cdc
+      python3 $STAGE/iq_add_binned.py \$SRC $STAGE/iq.json && rm -f \$L && install -m 644 $STAGE/iq.json \$L
+    done
+    rm -rf $STAGE"
   echo "installed; reboot the duck (limp) to use it"
 elif [ "$DO" = rollback ]; then
   sudo_duck "
     sed -i \"s| initcall_blacklist=imx219_i2c_driver_init||\" $EXT; grep append $EXT
     rm -f /etc/modules-load.d/imx219_cdc.conf
-    systemctl disable imx219-cdc-link.service 2>/dev/null || true"
+    systemctl disable imx219-cdc-link.service 2>/dev/null || true
+    for m in rpi-camera-v2 RADXA-CAMERA-8M; do B=/etc/iqfiles/.imx219_\${m}_default.json.symlink-before-mediad-cdc; [ -L \$B ] && mv -f \$B /etc/iqfiles/imx219_\${m}_default.json; done; true"
   echo "rolled back; reboot the duck (limp) to use the built-in driver"
 fi

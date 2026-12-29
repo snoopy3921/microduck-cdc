@@ -12,6 +12,7 @@ CONF=/etc/robot/robotd.toml
 BEGIN='# >>> microduck-cdc mediad intrinsics'
 END='# <<< microduck-cdc mediad intrinsics'
 ROTATE=${ROTATE:-90}
+PIN=/usr/local/bin/rkaiq-pin-sensor-mode   # Pollen's: pins the sensor's mode before rkaiq_3A reads it
 
 strip_intrinsics() { sed -i "/^$BEGIN\$/,/^$END\$/d" "$CONF"; }
 
@@ -25,10 +26,11 @@ streaming() {
 
 stock() {
   rm -f "$DROP"; strip_intrinsics; systemctl daemon-reload
+  [ -f "$PIN.before-mediad-cdc" ] && cp "$PIN.before-mediad-cdc" "$PIN"
   systemctl stop mediad detectd
   # Pollen's mediad pins the sensor to 1080p itself; the capture nodes' crops are put back to match.
   for v in /dev/video0 /dev/video1; do v4l2-ctl -d "$v" --set-selection target=crop,left=0,top=0,width=1920,height=1080 >/dev/null 2>&1 || true; done
-  systemctl start mediad; sleep 3; systemctl start detectd
+  systemctl restart rkaiq_3A; sleep 2; systemctl start mediad; sleep 3; systemctl start detectd
 }
 
 case "${1:-}" in
@@ -42,7 +44,9 @@ install)
   strip_intrinsics; cat "$STAGE/intrinsics.toml" >> "$CONF"
   mkdir -p "$(dirname "$DROP")"
   printf '[Service]\nExecStart=\nExecStart=%s/current/mediad --rotate %s\nCacheDirectory=mediad\n' "$BASE" "$ROTATE" > "$DROP"
-  chmod 644 "$DROP"; systemctl daemon-reload; systemctl restart mediad
+  chmod 644 "$DROP"; systemctl daemon-reload
+  cp -n "$PIN" "$PIN.before-mediad-cdc"; sed -i 's/^WANT="1920x1080"/WANT="1640x1232"/' "$PIN"
+  systemctl restart rkaiq_3A; sleep 2; systemctl restart mediad
   if streaming; then
     systemctl restart detectd; echo "installed: $REL"; cat /run/mediad/capture.json; echo
   else
