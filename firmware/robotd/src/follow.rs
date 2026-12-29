@@ -117,6 +117,11 @@ const BACK_BAND_M: f64 = 0.06;
 /// radians: it keeps facing, so the head comes back to the middle.
 const FACE_BAND: f64 = 0.12;
 
+/// Where in the box the head looks, as a share of its height from the top: 0.5 is its middle.
+/// 2026-12-29 (user: "nhìn vào cỡ khoảng 65:35 từ trên xuống của bbox"): below the middle, so the
+/// picture keeps more of the floor in front — the obstacles on the way — and less of the ceiling.
+const AIM_FROM_TOP: f64 = 0.65;
+
 /// One answer from `mediad`, stamped on arrival.
 struct Sighting {
     seen: proto::ObjectsSeen,
@@ -150,7 +155,7 @@ pub(crate) struct Candidate {
     pub label: String,
     /// World x/y of its foot.
     pub at: [f64; 2],
-    /// World height its centre was seen at, for the head.
+    /// World height of the point the head looks at ([`AIM_FROM_TOP`] down its box), for the head.
     pub look_z: f64,
     /// Its foot is below the picture: `at` is the farthest it can be.
     pub clipped: bool,
@@ -161,7 +166,7 @@ pub(crate) struct Candidate {
     pub span: Option<[f64; 2]>,
     /// Its distance by the ToF, metres, when the ToF had it.
     pub tof_m: Option<f64>,
-    /// Degrees off the middle of the picture, `[right, down]`.
+    /// Degrees the aim point is off the middle of the picture, `[right, down]`.
     pub off_centre_deg: [f64; 2],
 }
 
@@ -614,16 +619,17 @@ pub(crate) fn candidates(
             };
             let span = (x1 > x0).then(|| [bearing(mid + half), bearing(mid - half)]);
             let centre = intr.centre_ray();
+            let aim = if y1 > y0 { intr.upright_ray((x0 + x1) / 2.0, y0 + AIM_FROM_TOP * (y1 - y0)) } else { o.ray };
             let off = |a: f64, b: f64| (a.atan() - b.atan()).to_degrees();
             Some(Candidate {
                 label: o.label.clone(),
                 at,
-                look_z: look_height(fk, o.ray, pose, at).unwrap_or(floor + DEFAULT_LOOK_Z),
+                look_z: look_height(fk, aim, pose, at).unwrap_or(floor + DEFAULT_LOOK_Z),
                 clipped: o.clipped,
                 origin: [origin[0], origin[1]],
                 span,
                 tof_m: None,
-                off_centre_deg: [off(o.ray[0], centre[0]), off(o.ray[1], centre[1])],
+                off_centre_deg: [off(aim[0], centre[0]), off(aim[1], centre[1])],
             })
         })
         .collect()
@@ -1423,8 +1429,14 @@ mod tests {
         o.ray = intr.upright_ray(360.0, 640.0);
         let found = candidates(&fk, &intr, &[o.clone()], &pose, floor, &params());
         assert!(found[0].off_centre_deg[0].abs() < 0.2, "{:?}", found[0].off_centre_deg);
+        // Down the box: AIM_FROM_TOP of its height, below its middle (y 640).
+        let aim_y = 300.0 + AIM_FROM_TOP * 680.0;
+        let down = (intr.upright_ray(360.0, aim_y)[1].atan() - centre[1].atan()).to_degrees();
+        assert!((found[0].off_centre_deg[1] - down).abs() < 0.01, "{:?} vs {down}", found[0].off_centre_deg);
+        assert!(aim_y > 640.0 + 50.0);
         box_px[0] += 200.0;
         box_px[2] += 200.0;
+        o.box_px = box_px;
         o.ray = intr.upright_ray(560.0, 640.0);
         let found = candidates(&fk, &intr, &[o], &pose, floor, &params());
         assert!(found[0].off_centre_deg[0] > 8.0, "right of the middle: {:?}", found[0].off_centre_deg);
