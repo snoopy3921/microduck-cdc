@@ -116,7 +116,8 @@
 # 12-27 17:25 walk6r2 14997 (walk6r + run command 0.6, run-progress reward, looser jerk cost when running; contract lin_vel_x ±0.6) in walk and stand_test (user: "nạp t chạy thử"). walk6r 12998 was 17337170fa5f7db8dd6537550f59c324.
 # 12-27 21:30 walk6r3 16996 (walk6r2 + calm run: lower jerk slack, clearance + lean penalties when running; contract ±0.6) in walk and stand_test (user: "nạp"), after the zero re-tune. walk6r2 14997 was b868939d9fcfb25ca26fe63530040434.
 # 12-29 walk7hbt 27994 (head anywhere for Follow, back 0.4, turn 2.0/1.0, head jerk cost; pack with the trained head and twist ranges) in walk and stand_test (user: deploy when the duck is up). walk6r3 16996 was 0ca3e7b00eae10f75e1b3cc1b6b0db3d.
-"walk" = "/opt/robot/microduck-cdc/models/e4048556b02336fbf984cff90b489c37/policy.onnx"
+# 12-29 walk7hg2 30993 (walk7hbt + strong gaze_steady cost: the "chicken head", camera turns 24 % less in sim, turn 1.0 -> 0.74) in walk and stand_test (user: "nạp thử 1."). walk7hbt 27994 was e4048556b02336fbf984cff90b489c37.
+"walk" = "/opt/robot/microduck-cdc/models/65c0cf6d413bff6cc4dc116614fe68db/policy.onnx"
 "sitstand" = "/opt/robot/feetech-ft5-r5/models/1c94934c6421ec72ed48079cea749668/policy.onnx"
 "stand" = "none"
 "ground_pick" = "/opt/robot/feetech-ft5-r5/models/b14e3a8b56ddbb8d2d831e727774a168/policy.onnx"
@@ -353,7 +354,8 @@ name = "stand_test"
 # 12-27 17:25 walk6r2 14997 here too, same model as walk.
 # 12-27 21:30 walk6r3 16996 here too, same model as walk.
 # 12-29 walk7hbt 27994 here too, same model as walk.
-path = "/opt/robot/microduck-cdc/models/e4048556b02336fbf984cff90b489c37/policy.onnx"
+# 12-29 walk7hg2 30993 here too, same model as walk.
+path = "/opt/robot/microduck-cdc/models/65c0cf6d413bff6cc4dc116614fe68db/policy.onnx"
 duration = 5.0
 chain = false
 command = [0.0, 0.0, 0.0]
