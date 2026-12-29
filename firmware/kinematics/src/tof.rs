@@ -33,6 +33,26 @@ const N_ZONES: usize = ROWS * COLS;
 /// datasheet for both generations, the value the prototype's beam table used.
 pub const FOV_DEG: f64 = 45.0;
 
+/// How the sensor sits in the head: its wire grid turned this many quarter turns
+/// counter-clockwise is the scene the way the camera's upright picture shows it.
+///
+/// 2026-12-29, measured on duck-cb6b: an object low and right in the picture read
+/// near in the grid's rows 4-7, columns 0-3, and the user saw the web's grid right
+/// only turned a quarter counter-clockwise ("tof trên web nên xoay 90 độ ngược
+/// chiều kim đồng hồ nữa ms đúng").
+pub const MOUNT_QUARTER_TURNS_CCW: usize = 1;
+
+/// Where wire zone `i` sits in the upright view: `(row, col)`, row 0 the top,
+/// column 0 the left — the robot's left, as the camera's picture has it.
+pub fn upright_cell(i: usize) -> (usize, usize) {
+    let (mut r, mut c) = (i / COLS, i % COLS);
+    for _ in 0..MOUNT_QUARTER_TURNS_CCW % 4 {
+        // A quarter turn counter-clockwise: the right column becomes the top row.
+        (r, c) = (COLS - 1 - c, r);
+    }
+    (r, c)
+}
+
 /// What one zone's return turned out to be, once it has a place in the world.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Zone {
@@ -90,7 +110,7 @@ impl Default for Posture {
 pub struct Reprojector {
     fk: HeadFk,
     /// Unit beam directions in the sensor frame (+x forward, +y left, +z up),
-    /// row-major like the wire frame.
+    /// indexed like the wire frame (each zone where [`upright_cell`] puts it).
     beams: [[f64; 3]; N_ZONES],
     trunk_height_m: f64,
 }
@@ -108,15 +128,16 @@ impl Reprojector {
 
     pub fn new(model: &'static Model) -> Self {
         // Zone centres, evenly spread over the FOV with a half-zone inset at
-        // the edges (an 8-zone row has 8 centres, not 9 fenceposts). Row 0 is
-        // the top of the grid, column 0 the sensor's left — matching how the
-        // prototype's streamer ordered the very same ULD buffer.
+        // the edges (an 8-zone row has 8 centres, not 9 fenceposts). In the
+        // upright view row 0 is the top, column 0 the left; the wire's order
+        // differs by the mount, [`MOUNT_QUARTER_TURNS_CCW`].
         let half = (FOV_DEG / 2.0 - FOV_DEG / (COLS as f64) / 2.0).to_radians();
         let step = 2.0 * half / (COLS as f64 - 1.0);
         let mut beams = [[0.0; 3]; N_ZONES];
         for (i, beam) in beams.iter_mut().enumerate() {
-            let elevation = ((i / COLS) as f64).mul_add(-step, half);
-            let azimuth = ((i % COLS) as f64).mul_add(-step, half);
+            let (row, col) = upright_cell(i);
+            let elevation = (row as f64).mul_add(-step, half);
+            let azimuth = (col as f64).mul_add(-step, half);
             *beam = [
                 elevation.cos() * azimuth.cos(),
                 elevation.cos() * azimuth.sin(),
@@ -245,8 +266,31 @@ mod tests {
     use super::*;
 
     const LEVEL: [f64; 4] = [0.0; 4];
-    /// Centre-ish zone: row 3, column 3 — slightly up-left of the optical axis.
-    const CENTRE: usize = 3 * COLS + 3;
+    /// The wire zone the upright view has at `(row, col)`.
+    fn wire(row: usize, col: usize) -> usize {
+        (0..N_ZONES).find(|&i| upright_cell(i) == (row, col)).expect("every cell has a zone")
+    }
+
+    /// Centre-ish zone: upright row 3, column 3 — slightly up-left of the optical axis.
+    #[allow(non_snake_case)]
+    fn CENTRE() -> usize {
+        wire(3, 3)
+    }
+
+    /// The mount turns the wire grid; every upright cell has exactly one zone,
+    /// and the turn is the measured one: wire row 7, column 0 is low right.
+    #[test]
+    fn the_mount_turn_is_a_permutation() {
+        let mut seen = [false; N_ZONES];
+        for i in 0..N_ZONES {
+            let (r, c) = upright_cell(i);
+            assert!(!seen[r * COLS + c]);
+            seen[r * COLS + c] = true;
+        }
+        assert_eq!(upright_cell(7 * COLS), (7, 7));
+        assert_eq!(upright_cell(7), (0, 0), "wire top right is upright top left");
+        assert_eq!(upright_cell(0), (7, 0), "wire top left is upright bottom left");
+    }
 
     fn one_return(zone: usize, r: f64) -> [Option<f64>; N_ZONES] {
         let mut ranges = [None; N_ZONES];
@@ -260,9 +304,9 @@ mod tests {
     #[test]
     fn a_forward_return_lands_a_metre_ahead() {
         let rp = Reprojector::alpha();
-        let zones = rp.project(&one_return(CENTRE, 1.0), LEVEL, &Posture::default());
-        let Zone::Hit { point, range, .. } = zones[CENTRE] else {
-            panic!("expected a hit, got {:?}", zones[CENTRE]);
+        let zones = rp.project(&one_return(CENTRE(), 1.0), LEVEL, &Posture::default());
+        let Zone::Hit { point, range, .. } = zones[CENTRE()] else {
+            panic!("expected a hit, got {:?}", zones[CENTRE()]);
         };
         let sensor = rp.sensor_in_trunk(LEVEL);
         assert!((0.8..=1.2).contains(&point[0]), "x: {point:?}");
@@ -281,9 +325,9 @@ mod tests {
             gravity: [0.0, 0.0, -1.0],
             trunk_height_m: Some(0.2),
         };
-        let zones = rp.project(&one_return(CENTRE, 1.0), LEVEL, &posture);
-        let Zone::Hit { point, height, .. } = zones[CENTRE] else {
-            panic!("expected a hit, got {:?}", zones[CENTRE]);
+        let zones = rp.project(&one_return(CENTRE(), 1.0), LEVEL, &posture);
+        let Zone::Hit { point, height, .. } = zones[CENTRE()] else {
+            panic!("expected a hit, got {:?}", zones[CENTRE()]);
         };
         assert!(
             (height - (point[2] + 0.2)).abs() < 1e-9,
@@ -302,7 +346,7 @@ mod tests {
         let looking_down = [0.0, 0.3, 0.0, 0.0];
         // A low row, centre column: a beam that reaches the floor at a
         // walking-relevant distance rather than at the robot's own feet.
-        let zone = 6 * COLS + 3;
+        let zone = wire(6, 3);
 
         let sensor = rp.sensor_in_trunk(looking_down);
         let above_floor = sensor.pos[2] + Model::alpha().trunk_height_m();
@@ -344,19 +388,20 @@ mod tests {
     #[test]
     fn an_upward_beam_is_never_the_floor() {
         let rp = Reprojector::alpha();
-        let zones = rp.project(&one_return(3, 4.0), LEVEL, &Posture::default());
+        let top = wire(0, 3);
+        let zones = rp.project(&one_return(top, 4.0), LEVEL, &Posture::default());
         assert!(
-            matches!(zones[3], Zone::Hit { .. }),
+            matches!(zones[top], Zone::Hit { .. }),
             "an upward 4 m return must be a hit: {:?}",
-            zones[3]
+            zones[top]
         );
     }
 
     #[test]
     fn the_noise_band_and_the_silence_are_named() {
         let rp = Reprojector::alpha();
-        let zones = rp.project(&one_return(CENTRE, 0.05), LEVEL, &Posture::default());
-        assert_eq!(zones[CENTRE], Zone::TooClose);
+        let zones = rp.project(&one_return(CENTRE(), 0.05), LEVEL, &Posture::default());
+        assert_eq!(zones[CENTRE()], Zone::TooClose);
         assert_eq!(zones[0], Zone::Empty, "no return is no zone");
     }
 
@@ -377,25 +422,25 @@ mod tests {
 
         // A centre beam return at roughly where the floor now is.
         let sensor = rp.sensor_in_trunk(LEVEL);
-        let dir = level_from_gravity(gravity).rotate(sensor.quat.rotate(rp.beams[CENTRE]));
+        let dir = level_from_gravity(gravity).rotate(sensor.quat.rotate(rp.beams[CENTRE()]));
         assert!(dir[2] < -0.3, "the leaned beam must point at the floor");
         let above =
             level_from_gravity(gravity).rotate(sensor.pos)[2] + Model::alpha().trunk_height_m();
         let to_floor = above / -dir[2];
 
-        let leaned_zones = rp.project(&one_return(CENTRE, to_floor), LEVEL, &leaned);
+        let leaned_zones = rp.project(&one_return(CENTRE(), to_floor), LEVEL, &leaned);
         assert!(
-            matches!(leaned_zones[CENTRE], Zone::Floor { .. }),
+            matches!(leaned_zones[CENTRE()], Zone::Floor { .. }),
             "the IMU says this is the floor: {:?}",
-            leaned_zones[CENTRE]
+            leaned_zones[CENTRE()]
         );
 
         // The same return on an upright trunk is a thing ahead, not floor.
-        let upright = rp.project(&one_return(CENTRE, to_floor), LEVEL, &Posture::default());
+        let upright = rp.project(&one_return(CENTRE(), to_floor), LEVEL, &Posture::default());
         assert!(
-            matches!(upright[CENTRE], Zone::Hit { .. }),
+            matches!(upright[CENTRE()], Zone::Hit { .. }),
             "upright, the same range is an obstacle: {:?}",
-            upright[CENTRE]
+            upright[CENTRE()]
         );
     }
 
@@ -404,14 +449,14 @@ mod tests {
     #[test]
     fn the_head_pose_steers_the_points() {
         let rp = Reprojector::alpha();
-        let ahead = rp.project(&one_return(CENTRE, 1.0), LEVEL, &Posture::default());
+        let ahead = rp.project(&one_return(CENTRE(), 1.0), LEVEL, &Posture::default());
         let left = rp.project(
-            &one_return(CENTRE, 1.0),
+            &one_return(CENTRE(), 1.0),
             [0.0, 0.0, 0.8, 0.0],
             &Posture::default(),
         );
         let (Zone::Hit { point: a, .. }, Zone::Hit { point: l, .. }) =
-            (ahead[CENTRE], left[CENTRE])
+            (ahead[CENTRE()], left[CENTRE()])
         else {
             panic!("both should hit");
         };

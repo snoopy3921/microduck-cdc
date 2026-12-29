@@ -23,15 +23,28 @@ fn zone(mm: i64, status: u64) -> Value {
     }
 }
 
-/// tof.frame params -> what the page draws: {t: "tof", zones, nearest_mm, rows, cols, seq}
+/// tof.frame params -> what the page draws: {t: "tof", zones, nearest_mm, rows, cols, seq}.
+/// An 8×8 frame's zones go out upright, row by row as the camera's picture has them (the sensor is
+/// mounted turned: [`kinematics::tof::upright_cell`]); any other shape as it came.
 pub fn page_frame(frame: &Value) -> Value {
     let d = frame.get("distance_mm").and_then(Value::as_array).cloned().unwrap_or_default();
     let s = frame.get("status").and_then(Value::as_array).cloned().unwrap_or_default();
-    let zones: Vec<Value> = d
+    let wire: Vec<Value> = d
         .iter()
         .zip(s.iter())
         .map(|(mm, st)| zone(mm.as_i64().unwrap_or(0), st.as_u64().unwrap_or(0)))
         .collect();
+    let (rows, cols) = (kinematics::tof::ROWS, kinematics::tof::COLS);
+    let zones = if wire.len() == rows * cols {
+        let mut up = vec![Value::Null; wire.len()];
+        for (i, z) in wire.into_iter().enumerate() {
+            let (r, c) = kinematics::tof::upright_cell(i);
+            up[r * cols + c] = z;
+        }
+        up
+    } else {
+        wire
+    };
     let nearest = zones.iter().filter_map(|z| z.get("mm").and_then(Value::as_i64)).min();
     json!({"t": "tof", "zones": zones, "nearest_mm": nearest, "rows": frame.get("rows"), "cols": frame.get("cols"), "seq": frame.get("seq")})
 }
@@ -74,6 +87,16 @@ async fn stream_once(socket: &PathBuf, tx: &watch::Sender<Latest>) -> std::io::R
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_8x8_frame_goes_out_upright() {
+        let mut d = vec![1000; 64];
+        d[7 * 8] = 70; // wire row 7, column 0: low right in the picture
+        let f = json!({"rows": 8, "cols": 8, "seq": 1, "distance_mm": d, "status": vec![5; 64]});
+        let p = page_frame(&f);
+        assert_eq!(p["zones"][63]["mm"], 70);
+        assert_eq!(p["nearest_mm"], 70);
+    }
 
     #[test]
     fn zones_and_nearest() {

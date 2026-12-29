@@ -879,6 +879,7 @@ dependencies = [
  "clap",
  "duck-ipc-proto",
  "futures-util",
+ "kinematics",
  "serde",
  "serde_json",
  "sha2 0.10.9",
