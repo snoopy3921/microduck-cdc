@@ -3,15 +3,16 @@
 # 408 MHz còn NPU vẫn 900 MHz và chip lên 100 °C. 200–600 MHz cùng mức áp thấp nhất 0,85 V (900 MHz tới 0,975 V),
 # nên 600 MHz là nhanh nhất ở áp thấp nhất. Lúc rảnh NPU tự tắt nguồn, giới hạn này chỉ có tác dụng khi nhận diện.
 # Bỏ: systemctl disable --now microduck-npufreq, rồi echo 900000000 > /sys/class/devfreq/fde40000.npu/max_freq
+# 2026-12-29: 900 MHz (user: "nâng lên 900mhz đi"), fan fitted.
 [Unit]
-Description=Microduck NPU frequency cap 600 MHz
+Description=Microduck NPU frequency cap 900 MHz
 After=sysinit.target
 Before=mediad.service
 
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=/bin/sh -c 'f=/sys/class/devfreq/fde40000.npu/max_freq; for i in $(seq 1 50); do [ -w $f ] && break; sleep 0.2; done; echo 600000000 > $f'
+ExecStart=/bin/sh -c 'f=/sys/class/devfreq/fde40000.npu/max_freq; for i in $(seq 1 50); do [ -w $f ] && break; sleep 0.2; done; echo 900000000 > $f'
 
 [Install]
 WantedBy=multi-user.target

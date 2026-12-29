@@ -1,14 +1,15 @@
-# Xung CPU cố định 1,1 GHz (người dùng 2026-12-28: "giới hạn xung trần ở 1.1ghz cho khỏi nóng").
-# Governor performance + trần 1104000: chạy đều 1,1 GHz, không lên 1,8 GHz nên đỡ nóng,
-# không lên xuống xung nên nhịp robotd đều. Kernel vẫn tự hạ xung khi chip quá 85 °C (thermal trip), không tắt cái đó.
+# Xung CPU: mở khóa lên 1,8 GHz (người dùng 2026-12-29: "mở khóa cpu đi, nay có quạt r").
+# Trước đó (2026-12-28) khóa trần 1,1 GHz vì 89 °C khi chưa có quạt.
+# Governor performance: chạy đều ở xung cao nhất, không lên xuống xung nên nhịp robotd đều.
+# Kernel vẫn tự hạ xung khi chip quá 85 °C (thermal trip), không tắt cái đó.
 [Unit]
-Description=Microduck CPU frequency cap 1.1 GHz
+Description=Microduck CPU frequency 1.8 GHz, performance
 After=sysinit.target
 
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=/bin/sh -c 'for p in /sys/devices/system/cpu/cpufreq/policy*; do echo 1104000 > $p/scaling_max_freq; echo performance > $p/scaling_governor; done'
+ExecStart=/bin/sh -c 'for p in /sys/devices/system/cpu/cpufreq/policy*; do echo 1800000 > $p/scaling_max_freq; echo performance > $p/scaling_governor; done'
 
 [Install]
 WantedBy=multi-user.target
