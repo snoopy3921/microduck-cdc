@@ -1,0 +1,12 @@
+[Unit]
+Description=Link the imx219_cdc camera to the ISP (microduck-cdc)
+After=systemd-modules-load.service
+Before=mediad.service detectd.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/imx219-cdc-link.sh
+
+[Install]
+WantedBy=multi-user.target
