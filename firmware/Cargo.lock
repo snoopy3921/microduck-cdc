@@ -1874,6 +1874,7 @@ version = "0.23.2"
 dependencies = [
  "clap",
  "libc",
+ "libloading 0.8.9",
  "serde_json",
  "tracing",
  "tracing-subscriber",
