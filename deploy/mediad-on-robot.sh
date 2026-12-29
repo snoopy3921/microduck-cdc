@@ -7,7 +7,12 @@
 #   stock:   back to Pollen's mediad (its 1080p crop), the intrinsics taken out again.
 set -euo pipefail
 BASE=/opt/robot/microduck-cdc/mediad
-DROP=/etc/systemd/system/mediad.service.d/zzzzzzzzzz-mediad-cdc.conf
+DROPS=/etc/systemd/system/mediad.service.d
+# Sorts before deploy/camera.sh's zzzzzzzzz-camera-cdc.conf, so the angle set there wins; that one names a binary
+# too (the one in force when it was written), which is moved to ours or back to Pollen's here.
+DROP=$DROPS/zzzzzzzz-mediad-cdc.conf
+TURN=$DROPS/zzzzzzzzz-camera-cdc.conf
+POLLEN=/opt/robot/feetech-ft5-r5/mediad
 CONF=/etc/robot/robotd.toml
 BEGIN='# >>> microduck-cdc mediad intrinsics'
 END='# <<< microduck-cdc mediad intrinsics'
@@ -25,7 +30,9 @@ streaming() {
 }
 
 stock() {
-  rm -f "$DROP"; strip_intrinsics; systemctl daemon-reload
+  rm -f "$DROP" "$DROPS/zzzzzzzzzz-mediad-cdc.conf"; strip_intrinsics
+  [ -f "$TURN" ] && sed -i "s|^ExecStart=$BASE/current/mediad |ExecStart=$POLLEN |" "$TURN"
+  systemctl daemon-reload
   [ -f "$PIN.before-mediad-cdc" ] && cp "$PIN.before-mediad-cdc" "$PIN"
   systemctl stop mediad detectd
   # Pollen's mediad pins the sensor to 1080p itself; the capture nodes' crops are put back to match.
@@ -42,8 +49,9 @@ install)
   ln -sfn "$REL" "$BASE/current"
   cp -n "$CONF" "$CONF.before-mediad-cdc"
   strip_intrinsics; cat "$STAGE/intrinsics.toml" >> "$CONF"
-  mkdir -p "$(dirname "$DROP")"
+  mkdir -p "$DROPS"; rm -f "$DROPS/zzzzzzzzzz-mediad-cdc.conf"
   printf '[Service]\nExecStart=\nExecStart=%s/current/mediad --rotate %s\nCacheDirectory=mediad\n' "$BASE" "$ROTATE" > "$DROP"
+  [ -f "$TURN" ] && sed -i "s|^ExecStart=\"\\?$POLLEN\"\\? |ExecStart=$BASE/current/mediad |" "$TURN"
   chmod 644 "$DROP"; systemctl daemon-reload
   cp -n "$PIN" "$PIN.before-mediad-cdc"; sed -i 's/^WANT="1920x1080"/WANT="1640x1232"/' "$PIN"
   systemctl restart rkaiq_3A; sleep 2; systemctl restart mediad
