@@ -379,7 +379,7 @@ upright_handover_s = 0.3
 # overlay detector (that would be [person_detector] in /etc/robot/robotd.toml, the file mediad reads).
 [follow]
 # 12-28 15:35 off again: even at 2 looks/s the board sat at 100 C with the CPU throttled to 408 MHz.
-"enabled" = true
+"enabled" = false
 "target" = "person"
 head = true
 # 12-29 walk on (user: "h cả vịt follow dc chưa"), at most the trained speeds (walk7hbt: 0.3 forward, 1.0 half turn).
@@ -392,3 +392,5 @@ search_hz = 8.0
 "track_hz" = 8.0
 # 12-29 looks projected with the pose of when the picture was taken: inference (took_ms) + this.
 frame_delay_ms = 50.0
+# 12-29 person model only (user: "bỏ model nhận diện vịt đi"): no duck detector each look, ~70 -> ~40 ms.
+duck_veto = 0.0

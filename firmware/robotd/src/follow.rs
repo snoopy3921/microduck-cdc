@@ -321,6 +321,7 @@ pub(crate) fn candidates(
         .filter(|o| params.target.accepts(&o.label))
         .filter(|o| {
             o.label != "person"
+                || params.duck_veto == 0.0
                 || !ducks
                     .iter()
                     .any(|d| coverage(o.box_px, *d) >= params.duck_veto)

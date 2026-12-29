@@ -1708,7 +1708,9 @@ pub struct FollowParams {
     pub person_stop_m: f64,
     /// Ignore anything whose foot projects farther than this, metres.
     pub max_range_m: f64,
-    /// A person box this much covered by a duck box is the duck, 0–1.
+    /// A person box this much covered by a duck box is the duck, 0–1. 0 turns the veto off, and
+    /// with it the duck detector a person target would otherwise run every look (~40 ms on the
+    /// NPU of the ~70 a look takes): for a person model that does not call ducks people.
     pub duck_veto: f64,
     /// Forward speed per metre of distance left, 1/s.
     pub k_dist: f64,
@@ -1753,7 +1755,11 @@ impl FollowParams {
     /// The half of this section `mediad` needs, as the wire carries it.
     pub fn detect(&self) -> duck_ipc_proto::DetectParams {
         duck_ipc_proto::DetectParams {
-            detectors: self.target.detectors(),
+            detectors: if self.target == FollowTarget::Person && self.duck_veto == 0.0 {
+                vec!["person".to_owned()]
+            } else {
+                self.target.detectors()
+            },
             search_hz: self.search_hz,
             track_hz: self.track_hz,
         }
@@ -5823,6 +5829,16 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_person_target_without_the_veto_runs_the_person_detector_only() {
+        let mut p = FollowParams { target: FollowTarget::Person, ..FollowParams::default() };
+        assert_eq!(p.detect().detectors, vec!["duck".to_owned(), "person".to_owned()]);
+        p.duck_veto = 0.0;
+        assert_eq!(p.detect().detectors, vec!["person".to_owned()]);
+        p.target = FollowTarget::Duck;
+        assert_eq!(p.detect().detectors, vec!["duck".to_owned()]);
+    }
 
     /// **Every row of `DETECTORS` has its section**, and nothing else does: a row without one is a
     /// detector `mediad` can never be told the threshold of, and `Params::detector` the only map.
