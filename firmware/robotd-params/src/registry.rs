@@ -1033,9 +1033,29 @@ pub const REGISTRY: &[Entry] = &[
         "Picture age beyond inference, milliseconds: looks are projected with the pose of that moment",
     ),
     entry(
-        "follow.smooth_s",
+        "follow.accel_mps2",
         Kind::Float,
-        "Time constant the target's position is smoothed with, seconds: as calm at any look rate",
+        "How hard the target may change speed, m/s²: the tracking filter's process noise",
+    ),
+    entry(
+        "follow.lead_ms",
+        Kind::Float,
+        "How far ahead the head and trunk aim on the target's velocity, milliseconds",
+    ),
+    entry(
+        "follow.vx_back_max",
+        Kind::Float,
+        "Fastest backward speed when the target comes too close, m/s; 0 never backs",
+    ),
+    entry(
+        "follow.tof",
+        Kind::Bool,
+        "Measure the target's distance with the head ToF when it is in its beams",
+    ),
+    entry(
+        "follow.tof_socket",
+        Kind::Text,
+        "tofd's socket",
     ),
     entry(
         "follow.duck_stop_m",

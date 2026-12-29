@@ -130,6 +130,15 @@ impl HeadFk {
     /// target, whether the miss is a travel limit or the gimbal geometry: it is
     /// the caller's "the robot is looking as close as it can".
     pub fn look_at(&self, target_in_trunk: [f64; 3], neck_pitch: f64) -> Gaze {
+        self.look_through(target_in_trunk, neck_pitch, [0.0, 0.0])
+    }
+
+    /// [`Self::look_at`] for another ray than the optical axis: the head turns so the target
+    /// lies along the cv2 ray `[x, y, 1]` of the camera — the middle of the picture, say, which
+    /// on a real lens is a few degrees off its axis.
+    pub fn look_through(&self, target_in_trunk: [f64; 3], neck_pitch: f64, ray: [f64; 2]) -> Gaze {
+        // The ray's own (yaw, pitch) in camera axes, the same angles `error` measures.
+        let aim = [ray[0].atan2(1.0), ray[1].atan2(ray[0].hypot(1.0))];
         // Tighter than any servo tracks, loose enough to converge quickly.
         const TOLERANCE: f64 = 1e-4;
         const STEP_H: f64 = 1e-5;
@@ -156,7 +165,7 @@ impl HeadFk {
             // cv2 camera axes: +x right, +y down, +z forward.
             let v = cam.quat.conjugate().rotate(v);
             let flat = (v[0] * v[0] + v[2] * v[2]).sqrt();
-            [v[0].atan2(v[2]), v[1].atan2(flat)]
+            [v[0].atan2(v[2]) - aim[0], v[1].atan2(flat) - aim[1]]
         };
 
         let mut joints = [clamp(neck_pitch, range(0)), 0.0, 0.0, 0.0];
@@ -221,6 +230,21 @@ pub struct Gaze {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Looking through an off-axis ray puts the target on that ray, not on the axis.
+    #[test]
+    fn looking_through_a_ray_puts_the_target_on_it() {
+        let fk = HeadFk::alpha();
+        let target = [0.8, 0.2, 0.05];
+        let ray = [0.11, -0.04];
+        let gaze = fk.look_through(target, 0.0, ray);
+        assert!(!gaze.clamped);
+        let cam = fk.camera_in_trunk_cv2(gaze.joints);
+        let v = cam.quat.conjugate().rotate([target[0] - cam.pos[0], target[1] - cam.pos[1], target[2] - cam.pos[2]]);
+        let (x, y) = (v[0] / v[2], v[1] / v[2]);
+        assert!((x - ray[0]).abs() < 2e-3 && (y - ray[1]).abs() < 2e-3, "{x} {y}");
+        assert_ne!(gaze.joints, fk.look_at(target, 0.0).joints);
+    }
 
     #[test]
     fn poses_are_finite_and_unit() {

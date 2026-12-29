@@ -3530,7 +3530,10 @@ async fn control_loop<T: RobotIo>(
     let mut soccer = soccer::Soccer::spawn(params.soccer.clone(), params_path.clone());
     // Following a duck or a person, the laser's sibling again: one sleeping thread until `[follow]`
     // is on, and `[follow]` re-read live while it is — `enabled` included.
-    let mut follow = follow::Follow::spawn(params.follow.clone(), params_path.clone());
+    // The camera's calibration for the picture's middle: this robot's own solve, else the alpha's
+    // IMX219 (the head FK is the alpha's too).
+    let follow_camera = params.media.intrinsics.clone().unwrap_or_else(robotd_params::CameraIntrinsics::alpha);
+    let mut follow = follow::Follow::spawn(params.follow.clone(), params_path.clone(), follow_camera);
     // How far the beak is open for the chorale, slewed across ticks — see where it is written.
     let mut chorale_mouth = 0.0f64;
     // And how the head sways while singing, applied to the next tick's command.

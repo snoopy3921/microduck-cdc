@@ -959,6 +959,46 @@ pub struct CameraIntrinsics {
 }
 
 impl CameraIntrinsics {
+    /// The upright picture's size, `[width, height]`: the camera is mounted turned a quarter
+    /// clockwise, so the upright picture is the delivered one on its side.
+    pub fn upright_size(&self) -> [u32; 2] {
+        [self.height, self.width]
+    }
+
+    /// The direction of an upright pixel `(u, v)` as a cv2 ray `[x, y]` (z = 1) of the camera
+    /// upright, the lens undone — `LaserDot::ray`'s convention, and what `mediad` and `detectd`
+    /// send for every box.
+    pub fn upright_ray(&self, u: f64, v: f64) -> [f64; 2] {
+        let (x, y) = (v, self.height as f64 - 1.0 - u);
+        let (xn, yn) = self.undistort(x, y);
+        [-yn, xn]
+    }
+
+    /// The ray through the middle of the upright picture: where a target sits centred.
+    pub fn centre_ray(&self) -> [f64; 2] {
+        let [w, h] = self.upright_size().map(f64::from);
+        self.upright_ray((w - 1.0) / 2.0, (h - 1.0) / 2.0)
+    }
+
+    /// A delivered pixel through OpenCV's model backwards, by fixed-point iteration as
+    /// `cv::undistortPoints` does it: normalised `(x, y)` at z = 1.
+    fn undistort(&self, x: f64, y: f64) -> (f64, f64) {
+        let xd = (x - self.cx) / self.fx;
+        let yd = (y - self.cy) / self.fy;
+        let k = |i: usize| self.distortion.get(i).copied().unwrap_or(0.0);
+        let (k1, k2, p1, p2, k3) = (k(0), k(1), k(2), k(3), k(4));
+        let (mut xu, mut yu) = (xd, yd);
+        for _ in 0..20 {
+            let r2 = xu * xu + yu * yu;
+            let radial = 1.0 + k1 * r2 + k2 * r2 * r2 + k3 * r2 * r2 * r2;
+            let dx = 2.0 * p1 * xu * yu + p2 * (r2 + 2.0 * xu * xu);
+            let dy = p1 * (r2 + 2.0 * yu * yu) + 2.0 * p2 * xu * yu;
+            xu = (xd - dx) / radial;
+            yu = (yd - dy) / radial;
+        }
+        (xu, yu)
+    }
+
     /// The beta family's camera calibration: the GC2093 on Seeed's main board and its lens, one part across
     /// the family like the alpha's, so one solve is every unit's.
     ///
@@ -1703,10 +1743,25 @@ pub struct FollowParams {
     /// 10-20 degrees in 100 ms, and the arrival pose threw every sighting off by that much.
     /// Unused when the answer carries its own `age_ms` (`detectd` does).
     pub frame_delay_ms: f64,
-    /// Time constant the target's floor position is smoothed with, seconds; 0 takes every look
-    /// as it is. A time, not a per-look weight, so the head is as calm at 30 looks a second as
-    /// at 8: each look moves the target `1 - exp(-dt / smooth_s)` of the way.
-    pub smooth_s: f64,
+    /// How hard the target may change its speed, m/s², for the Kalman filter that tracks its
+    /// place and velocity on the floor: the process noise. Larger follows a turn sooner and
+    /// shakes more with a noisy look; a person walking changes pace by about 1-2 m/s². 2 was
+    /// the balance in `follow::tests::tuning_sweep`: a person standing still jitters the aim
+    /// 1.8° rms, one crossing at 1 m/s is aimed within 1°, one turning on the spot is 11° off
+    /// for the moment of the turn (no lead can see a turn coming).
+    pub accel_mps2: f64,
+    /// How far ahead the head and the trunk aim, milliseconds: the target's place this long
+    /// from now on its tracked velocity — what the walk policy's head takes to get there. 0
+    /// aims at where it is now.
+    pub lead_ms: f64,
+    /// Fastest backward speed, m/s, when the target comes closer than its stop distance and
+    /// that distance is known (the ToF saw it, or its foot is in the picture). 0 never backs.
+    pub vx_back_max: f64,
+    /// Measure the distance with the head ToF when the target is in its beams: a foot below
+    /// the picture is otherwise only an upper bound.
+    pub tof: bool,
+    /// `tofd`'s socket.
+    pub tof_socket: PathBuf,
     /// Distance kept from a duck, metres, trunk to its foot.
     pub duck_stop_m: f64,
     /// Distance kept from a person, metres, trunk to their feet.
@@ -1743,7 +1798,11 @@ impl Default for FollowParams {
             memory_ms: 1500,
             gate_m: 0.5,
             frame_delay_ms: 50.0,
-            smooth_s: 0.12,
+            accel_mps2: 2.0,
+            lead_ms: 250.0,
+            vx_back_max: 0.15,
+            tof: true,
+            tof_socket: PathBuf::from(duck_ipc_proto::socket::TOF),
             duck_stop_m: 0.20,
             person_stop_m: 0.30,
             max_range_m: 3.0,
@@ -1806,8 +1865,14 @@ impl FollowParams {
         if !self.frame_delay_ms.is_finite() || !(0.0..=300.0).contains(&self.frame_delay_ms) {
             return Some(("frame_delay_ms", "must be between 0 and 300"));
         }
-        if !self.smooth_s.is_finite() || !(0.0..=2.0).contains(&self.smooth_s) {
-            return Some(("smooth_s", "must be between 0 and 2"));
+        if !positive(self.accel_mps2) || self.accel_mps2 > 20.0 {
+            return Some(("accel_mps2", "must be above 0 and at most 20"));
+        }
+        if !self.lead_ms.is_finite() || !(0.0..=1000.0).contains(&self.lead_ms) {
+            return Some(("lead_ms", "must be between 0 and 1000"));
+        }
+        if !self.vx_back_max.is_finite() || !(0.0..=0.5).contains(&self.vx_back_max) {
+            return Some(("vx_back_max", "must be between 0 and 0.5"));
         }
         if !(0.0..=1.0).contains(&self.duck_veto) {
             return Some(("duck_veto", "must be between 0 and 1"));

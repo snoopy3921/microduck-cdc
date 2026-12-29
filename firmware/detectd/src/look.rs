@@ -253,7 +253,7 @@ fn overlap(a: &[f64; 4], b: &[f64; 4]) -> f64 {
 /// The upright picture at the calibration's size — what `box_px` and `frame` are in, as `mediad`
 /// sends them: `[intrinsics.height, intrinsics.width]`, the 1280×720 frame turned.
 pub fn upright_frame(intr: &CameraIntrinsics) -> [u32; 2] {
-    [intr.height, intr.width]
+    intr.upright_size()
 }
 
 /// An input-pixel box into the full-size upright picture.
@@ -269,27 +269,7 @@ pub fn to_upright(b: &[f64; 4], lb: &Letterbox, intr: &CameraIntrinsics) -> [f64
 /// The direction of an upright pixel as a cv2 ray `[x, y]` (z = 1) of the camera upright, the
 /// lens undone — `LaserDot::ray`'s convention.
 pub fn ray(intr: &CameraIntrinsics, u: f64, v: f64) -> [f64; 2] {
-    let (x, y) = (v, intr.height as f64 - 1.0 - u);
-    let (xn, yn) = undistort(intr, x, y);
-    [-yn, xn]
-}
-
-/// OpenCV's model undone by fixed-point iteration, as `cv::undistortPoints` does it.
-fn undistort(intr: &CameraIntrinsics, x: f64, y: f64) -> (f64, f64) {
-    let xd = (x - intr.cx) / intr.fx;
-    let yd = (y - intr.cy) / intr.fy;
-    let k = |i: usize| intr.distortion.get(i).copied().unwrap_or(0.0);
-    let (k1, k2, p1, p2, k3) = (k(0), k(1), k(2), k(3), k(4));
-    let (mut xu, mut yu) = (xd, yd);
-    for _ in 0..20 {
-        let r2 = xu * xu + yu * yu;
-        let radial = 1.0 + k1 * r2 + k2 * r2 * r2 + k3 * r2 * r2 * r2;
-        let dx = 2.0 * p1 * xu * yu + p2 * (r2 + 2.0 * xu * xu);
-        let dy = p1 * (r2 + 2.0 * yu * yu) + 2.0 * p2 * xu * yu;
-        xu = (xd - dx) / radial;
-        yu = (yd - dy) / radial;
-    }
-    (xu, yu)
+    intr.upright_ray(u, v)
 }
 
 #[cfg(test)]

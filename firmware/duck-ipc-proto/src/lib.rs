@@ -3868,6 +3868,16 @@ pub struct FollowState {
     /// The twist asked for this tick, `[vx, vy, vyaw]`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub twist: Option<[f64; 3]>,
+    /// Its tracked velocity in the same frame as `target_m`, m/s — the Kalman filter's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub velocity_mps: Option<[f64; 2]>,
+    /// Where the newest look saw it in the picture, degrees off the middle, `[right, down]`:
+    /// how well the head keeps it centred.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub off_centre_deg: Option<[f64; 2]>,
+    /// Its distance by the head ToF on the newest look, metres, when the ToF had it in its beams.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tof_m: Option<f64>,
     /// The head is following the target this tick.
     #[serde(default, skip_serializing_if = "not")]
     pub head: bool,

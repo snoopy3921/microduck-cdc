@@ -28,6 +28,22 @@
 //! camera sees of the floor: an upper bound on the distance. So a clipped target is turned to but
 //! not walked at, which is the safe side of not knowing.
 //!
+//! **It is tracked, not smoothed.** The place is a constant-velocity Kalman filter on the floor
+//! ([`Track`]): each look updates it with a noise that is small across the line of sight and
+//! grows with distance along it (a foot ray's range error goes with the square of the range).
+//! The head and the trunk aim at where it will be `lead_ms` from now on its velocity, which is
+//! what makes up for the picture's age and the walk policy's slow head: a person crossing at
+//! 1 m/s is otherwise 15-25° behind, more than the 20° each side of the picture's middle.
+//!
+//! **It is kept in the middle of the picture,** not on the lens axis: the head looks through
+//! the picture's centre ray, which on this lens is 6° off the axis — on the axis the target had
+//! 25° on one side before it left the picture and 13° on the other.
+//!
+//! **The ToF measures how far.** When the head ToF has the target in its beams (the box's
+//! middle across, its height above the floor), that distance replaces the foot ray's: close up
+//! the foot is below the picture and the foot ray only an upper bound. With a distance it can
+//! trust, the robot backs off a target closer than its stop distance (`vx_back_max`).
+//!
 //! **It shares the robot** exactly as the laser does (`main.rs` arbitrates, after the laser and
 //! soccer): a deflected client stick has the legs, a client head pose has the head. While the robot
 //! is not walking, the twist goes nowhere and only the head follows.
@@ -45,6 +61,7 @@ use kinematics::head::HeadFk;
 use robotd_params::FollowParams;
 
 use crate::laser::{Pose, floor_z, imu_quat, in_trunk, project};
+use robotd_params::CameraIntrinsics;
 
 /// How fast the reader thread retries a `mediad` that is not answering.
 const RECONNECT: Duration = Duration::from_secs(2);
@@ -76,6 +93,30 @@ const DEFAULT_LOOK_Z: f64 = 0.15;
 /// Request id for the subscription. Any number; `mediad` echoes it.
 const SUBSCRIBE_ID: u64 = 1;
 
+/// Time constant the gaze height is smoothed with, seconds. The place is the Kalman filter's;
+/// the height only says where on the target to look, and a box's top jitters.
+const LOOK_Z_TAU: f64 = 0.15;
+
+/// A ToF frame older than this is not the target's distance on this look.
+const TOF_STALE: Duration = Duration::from_millis(250);
+
+/// The share of a box's width, about its middle, whose ToF beams measure it: the edges are the
+/// background as often as the target.
+const TOF_SPAN: f64 = 0.6;
+
+/// How many beams must agree before the ToF is the distance.
+const TOF_MIN_BEAMS: usize = 2;
+
+/// The ToF's range noise for the filter, metres.
+const TOF_SIGMA_M: f64 = 0.05;
+
+/// Within this of the stop distance it neither walks nor backs, metres: no dithering on the line.
+const BACK_BAND_M: f64 = 0.06;
+
+/// Standing at the stop distance, the trunk turns to the target once it is this far off ahead,
+/// radians: it keeps facing, so the head comes back to the middle.
+const FACE_BAND: f64 = 0.12;
+
 /// One answer from `mediad`, stamped on arrival.
 struct Sighting {
     seen: proto::ObjectsSeen,
@@ -92,6 +133,15 @@ struct Shared {
     camera: ArcSwap<String>,
     params: ArcSwap<FollowParams>,
     seq: AtomicU64,
+    /// The newest ToF frame while following with `[follow] tof` on.
+    tof: ArcSwapOption<TofFrame>,
+}
+
+/// One ToF frame: each zone's slant range in metres, or `None` where the sensor had nothing it
+/// stands by.
+struct TofFrame {
+    ranges: [Option<f64>; 64],
+    at: Instant,
 }
 
 /// Something a look found, on the floor.
@@ -104,16 +154,155 @@ pub(crate) struct Candidate {
     pub look_z: f64,
     /// Its foot is below the picture: `at` is the farthest it can be.
     pub clipped: bool,
+    /// World x/y of the camera when the picture was taken: where the line of sight starts.
+    pub origin: [f64; 2],
+    /// The world bearings, from `origin`, of the middle [`TOF_SPAN`] of its box across —
+    /// `[right, left]`, radians. `None` without the box's edges.
+    pub span: Option<[f64; 2]>,
+    /// Its distance by the ToF, metres, when the ToF had it.
+    pub tof_m: Option<f64>,
+    /// Degrees off the middle of the picture, `[right, down]`.
+    pub off_centre_deg: [f64; 2],
 }
 
 /// The target being followed.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Locked {
     pub label: String,
-    pub at: [f64; 2],
+    pub track: Track,
     pub look_z: f64,
+    /// Its distance is not known: the foot below the picture and no ToF on it.
     pub clipped: bool,
     pub seen: Instant,
+}
+
+/// The target's place and velocity on the floor, world x/y: a constant-velocity Kalman filter,
+/// at the time of the picture it was last updated with.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Track {
+    /// `[x, y, vx, vy]`.
+    x: [f64; 4],
+    p: [[f64; 4]; 4],
+    t: Instant,
+}
+
+/// A person does not run past this, m/s: a velocity the filter makes faster is noise.
+const MAX_SPEED: f64 = 2.5;
+
+/// How far ahead a place is carried on its velocity at most, seconds: past this the velocity of
+/// a target not seen is a guess.
+const COAST_S: f64 = 0.6;
+
+/// A new target's velocity is not known: this much, m/s, either way.
+const NEW_SPEED_SIGMA: f64 = 1.0;
+
+impl Track {
+    pub(crate) fn new(at: [f64; 2], r: [[f64; 2]; 2], t: Instant) -> Self {
+        let v = NEW_SPEED_SIGMA * NEW_SPEED_SIGMA;
+        Self {
+            x: [at[0], at[1], 0.0, 0.0],
+            p: [
+                [r[0][0], r[0][1], 0.0, 0.0],
+                [r[1][0], r[1][1], 0.0, 0.0],
+                [0.0, 0.0, v, 0.0],
+                [0.0, 0.0, 0.0, v],
+            ],
+            t,
+        }
+    }
+
+    /// Carried forward to `t` on its velocity, the uncertainty growing with `accel` (white
+    /// acceleration, m/s²). An earlier `t` is ignored: looks arrive in order.
+    #[allow(clippy::needless_range_loop)] // a matrix product reads clearer indexed
+    pub(crate) fn predict(&mut self, t: Instant, accel: f64) {
+        let dt = t.saturating_duration_since(self.t).as_secs_f64();
+        if dt <= 0.0 {
+            return;
+        }
+        self.t = t;
+        self.x[0] += self.x[2] * dt;
+        self.x[1] += self.x[3] * dt;
+        // P = F P Fᵀ + Q, F = [[I, dt I], [0, I]], written out.
+        let p = self.p;
+        let mut n = [[0.0; 4]; 4];
+        for i in 0..4 {
+            for j in 0..4 {
+                let fp = |r: usize, c: usize| if r < 2 { p[r][c] + dt * p[r + 2][c] } else { p[r][c] };
+                n[i][j] = if j < 2 { fp(i, j) + dt * fp(i, j + 2) } else { fp(i, j) };
+            }
+        }
+        let q = accel * accel;
+        let (q00, q02, q22) = (q * dt.powi(4) / 4.0, q * dt.powi(3) / 2.0, q * dt * dt);
+        for a in 0..2 {
+            n[a][a] += q00;
+            n[a][a + 2] += q02;
+            n[a + 2][a] += q02;
+            n[a + 2][a + 2] += q22;
+        }
+        self.p = n;
+    }
+
+    /// A look's place `z` with noise `r`.
+    pub(crate) fn update(&mut self, z: [f64; 2], r: [[f64; 2]; 2]) {
+        let p = self.p;
+        let s = [[p[0][0] + r[0][0], p[0][1] + r[0][1]], [p[1][0] + r[1][0], p[1][1] + r[1][1]]];
+        let det = s[0][0] * s[1][1] - s[0][1] * s[1][0];
+        if det.abs() < 1e-12 {
+            return;
+        }
+        let si = [[s[1][1] / det, -s[0][1] / det], [-s[1][0] / det, s[0][0] / det]];
+        // K = P Hᵀ S⁻¹: P's first two columns times S⁻¹.
+        let mut k = [[0.0; 2]; 4];
+        for (i, row) in k.iter_mut().enumerate() {
+            for (j, kij) in row.iter_mut().enumerate() {
+                *kij = p[i][0] * si[0][j] + p[i][1] * si[1][j];
+            }
+        }
+        let y = [z[0] - self.x[0], z[1] - self.x[1]];
+        for (i, row) in k.iter().enumerate() {
+            self.x[i] += row[0] * y[0] + row[1] * y[1];
+        }
+        // P = (I - K H) P: subtract K times P's first two rows.
+        let mut n = p;
+        for (i, row) in k.iter().enumerate() {
+            for j in 0..4 {
+                n[i][j] -= row[0] * p[0][j] + row[1] * p[1][j];
+            }
+        }
+        self.p = n;
+        let speed = self.x[2].hypot(self.x[3]);
+        if speed > MAX_SPEED {
+            self.x[2] *= MAX_SPEED / speed;
+            self.x[3] *= MAX_SPEED / speed;
+        }
+    }
+
+    /// Where it is at `t`, carried on its velocity for at most [`COAST_S`].
+    pub(crate) fn at(&self, t: Instant) -> [f64; 2] {
+        let dt = t.saturating_duration_since(self.t).as_secs_f64().min(COAST_S);
+        [self.x[0] + self.x[2] * dt, self.x[1] + self.x[3] * dt]
+    }
+
+    pub(crate) fn velocity(&self) -> [f64; 2] {
+        [self.x[2], self.x[3]]
+    }
+}
+
+/// A look's noise at `z`, seen from `origin`: `range_sigma` along the line of sight, and across
+/// it a bearing's worth — a degree and a bit, plus a person's sway.
+pub(crate) fn noise(origin: [f64; 2], z: [f64; 2], range_sigma: f64) -> [[f64; 2]; 2] {
+    let (dx, dy) = (z[0] - origin[0], z[1] - origin[1]);
+    let d = dx.hypot(dy).max(0.05);
+    let (ux, uy) = (dx / d, dy / d);
+    let across = 0.03 + 0.025 * d;
+    let (a, b) = (range_sigma * range_sigma, across * across);
+    [[a * ux * ux + b * uy * uy, (a - b) * ux * uy], [(a - b) * ux * uy, a * uy * uy + b * ux * ux]]
+}
+
+/// How far off a foot ray's range is likely to be, metres: a pixel's angle grows into range with
+/// the square of the distance over the camera's height.
+fn foot_range_sigma(d: f64, clipped: bool) -> f64 {
+    if clipped { 1.0 } else { 0.03 + 0.05 * d * d }
 }
 
 /// What following asks of the loop this tick.
@@ -130,9 +319,17 @@ pub struct Drive {
 pub struct Follow {
     shared: Arc<Shared>,
     fk: HeadFk,
+    tof: kinematics::tof::Reprojector,
+    /// The camera, for the picture's middle and a box's edges as rays.
+    camera: CameraIntrinsics,
+    /// The ray through the middle of the picture: what the head looks through.
+    centre: [f64; 2],
     target: Option<Locked>,
     /// The last sighting projected, by [`Sighting::seq`].
     projected: u64,
+    /// The newest look's view of the target: degrees off the picture's middle and the ToF's
+    /// distance — for `robot.state`, to see how well it is kept centred.
+    last_look: Option<([f64; 2], Option<f64>)>,
     /// The floor's height when odometry has none yet — see [`floor_z`].
     trunk_height: f64,
     /// The poses of the last [`POSE_HISTORY`], newest last: a look is projected with the pose of
@@ -155,8 +352,8 @@ fn pose_at(poses: &std::collections::VecDeque<(Instant, Pose)>, at: Instant, cur
 
 impl Follow {
     /// Start the reader thread. It holds no connection while following is off.
-    pub fn spawn(params: FollowParams, config: PathBuf) -> Self {
-        let follow = Self::new(params);
+    pub fn spawn(params: FollowParams, config: PathBuf, camera: CameraIntrinsics) -> Self {
+        let follow = Self::new(params, camera);
         let shared = follow.shared.clone();
         if std::thread::Builder::new()
             .name("follow-reader".into())
@@ -165,22 +362,35 @@ impl Follow {
         {
             tracing::warn!("cannot spawn the follow reader; no following");
         }
+        let shared = follow.shared.clone();
+        if std::thread::Builder::new()
+            .name("follow-tof".into())
+            .spawn(move || read_tof(&shared))
+            .is_err()
+        {
+            tracing::warn!("cannot spawn the follow ToF reader; distances from the camera only");
+        }
         follow
     }
 
     /// No reader behind it: looks are whatever is put in the slot. For the tests.
-    fn new(params: FollowParams) -> Self {
+    fn new(params: FollowParams, camera: CameraIntrinsics) -> Self {
         Self {
+            tof: kinematics::tof::Reprojector::alpha(),
+            centre: camera.centre_ray(),
+            camera,
             shared: Arc::new(Shared {
                 active: AtomicBool::new(params.enabled),
                 latest: ArcSwapOption::empty(),
                 camera: ArcSwap::from_pointee("starting".to_owned()),
                 params: ArcSwap::from_pointee(params),
                 seq: AtomicU64::new(0),
+                tof: ArcSwapOption::empty(),
             }),
             fk: HeadFk::alpha(),
             target: None,
             projected: 0,
+            last_look: None,
             trunk_height: kinematics::Model::alpha().trunk_height_m(),
             poses: std::collections::VecDeque::new(),
         }
@@ -235,31 +445,61 @@ impl Follow {
                 .unwrap_or(s.at);
             let then = pose_at(&self.poses, taken, pose);
             let floor = floor_z(&then, self.trunk_height) + params.floor_offset_m;
-            let found = candidates(&self.fk, &s.seen.objects, &then, floor, &params);
-            if let Some(i) = choose(self.target.as_ref(), &found, &then, &params, s.at) {
+            let mut found = candidates(&self.fk, &self.camera, &s.seen.objects, &then, floor, &params);
+            if params.tof
+                && let Some(frame) = self.shared.tof.load_full()
+                && now.saturating_duration_since(frame.at) < TOF_STALE
+            {
+                let hits = tof_hits(&self.tof, &frame.ranges, pose);
+                for c in &mut found {
+                    c.tof_m = tof_distance(&hits, c);
+                }
+            }
+            let predicted = self.target.as_ref().map(|t| {
+                let mut t = t.clone();
+                t.track.predict(taken, params.accel_mps2);
+                t
+            });
+            if let Some(i) = choose(predicted.as_ref(), &found, &then, &params, s.at) {
                 let c = &found[i];
-                let (at, look_z) = match self.target.as_ref().filter(|t| t.label == c.label) {
-                    // The same one again: move toward the new look by a share set by the time
-                    // since the last, so the rate of looks does not change how calm it is.
-                    Some(t) => {
-                        let k = smoothing(s.at.saturating_duration_since(t.seen), params.smooth_s);
-                        (
-                            [t.at[0] + k * (c.at[0] - t.at[0]), t.at[1] + k * (c.at[1] - t.at[1])],
-                            t.look_z + k * (c.look_z - t.look_z),
-                        )
+                // The ToF's distance along the camera's bearing, when it had it.
+                let (z, range_sigma) = match c.tof_m {
+                    Some(d) => {
+                        let (dx, dy) = (c.at[0] - c.origin[0], c.at[1] - c.origin[1]);
+                        let n = dx.hypot(dy).max(1e-6);
+                        ([c.origin[0] + d * dx / n, c.origin[1] + d * dy / n], TOF_SIGMA_M)
                     }
                     None => {
-                        tracing::info!(label = %c.label, at = ?c.at, "follow: locked on");
-                        (c.at, c.look_z)
+                        let d = (c.at[0] - c.origin[0]).hypot(c.at[1] - c.origin[1]);
+                        (c.at, foot_range_sigma(d, c.clipped))
                     }
                 };
-                self.target = Some(Locked {
-                    label: c.label.clone(),
-                    at,
-                    look_z,
-                    clipped: c.clipped,
-                    seen: s.at,
-                });
+                let r = noise(c.origin, z, range_sigma);
+                let clipped = c.clipped && c.tof_m.is_none();
+                let next = match predicted.filter(|t| t.label == c.label) {
+                    Some(mut t) => {
+                        t.track.update(z, r);
+                        let k = smoothing(s.at.saturating_duration_since(t.seen), LOOK_Z_TAU);
+                        t.look_z += k * (c.look_z - t.look_z);
+                        t.clipped = clipped;
+                        t.seen = s.at;
+                        t
+                    }
+                    None => {
+                        tracing::info!(label = %c.label, at = ?z, tof = ?c.tof_m, "follow: locked on");
+                        Locked {
+                            label: c.label.clone(),
+                            track: Track::new(z, r, taken),
+                            look_z: c.look_z,
+                            clipped,
+                            seen: s.at,
+                        }
+                    }
+                };
+                self.last_look = Some((c.off_centre_deg, c.tof_m));
+                self.target = Some(next);
+            } else {
+                self.last_look = None;
             }
         }
 
@@ -269,6 +509,7 @@ impl Follow {
             ..Default::default()
         };
         let Some(target) = self.target.clone() else {
+            self.last_look = None;
             return Some(Drive {
                 head: None,
                 twist: None,
@@ -276,21 +517,30 @@ impl Follow {
             });
         };
 
+        // Where it will be once the head and the legs get there: the picture's age is already in
+        // the track (it is at its picture's time), the walk policy's head lag is `lead_ms`.
+        let aim = target.track.at(now + Duration::from_secs_f64(params.lead_ms / 1000.0));
         // In the robot's heading frame: walking is planar, and the trunk's pitch is not a
         // direction to walk in.
-        let (wx, wy) = (target.at[0] - pose.odom[0], target.at[1] - pose.odom[1]);
         let (c, s) = (pose.yaw.cos(), pose.yaw.sin());
-        let ahead = [wx * c + wy * s, -wx * s + wy * c];
+        let heading = |w: [f64; 2]| [w[0] * c + w[1] * s, -w[0] * s + w[1] * c];
+        let (wx, wy) = (aim[0] - pose.odom[0], aim[1] - pose.odom[1]);
+        let ahead = heading([wx, wy]);
         let stop = params.stop_for(&target.label);
         state.target = Some(target.label.clone());
         state.target_m = Some(ahead);
         state.stop_m = Some(stop);
         state.clipped = target.clipped;
         state.age_ms = Some(now.saturating_duration_since(target.seen).as_millis() as u64);
+        state.velocity_mps = Some(heading(target.track.velocity()));
+        if let Some((off, tof)) = self.last_look {
+            state.off_centre_deg = Some(off);
+            state.tof_m = tof;
+        }
 
         let head = params.head.then(|| {
             let rel = [wx, wy, target.look_z - pose.odom[2]];
-            self.fk.look_at(in_trunk(pose, rel), neck_pitch).joints
+            self.fk.look_through(in_trunk(pose, rel), neck_pitch, self.centre).joints
         });
         let twist = params
             .walk
@@ -331,6 +581,7 @@ fn coverage(inner: [f64; 4], outer: [f64; 4]) -> f64 {
 /// `max_range_m` dropped.
 pub(crate) fn candidates(
     fk: &HeadFk,
+    intr: &CameraIntrinsics,
     objects: &[proto::SeenObject],
     pose: &Pose,
     floor: f64,
@@ -353,14 +604,92 @@ pub(crate) fn candidates(
         })
         .filter_map(|o| {
             let at = project(fk, o.foot_ray, pose, floor, params.max_range_m)?;
+            let (origin, _) = camera_in_world(fk, pose, [0.0, 0.0]);
+            let [x0, y0, x1, y1] = o.box_px;
+            let (mid, half) = ((x0 + x1) / 2.0, (x1 - x0) / 2.0 * TOF_SPAN);
+            let v = (y0 + y1) / 2.0;
+            let bearing = |u: f64| {
+                let (_, dir) = camera_in_world(fk, pose, intr.upright_ray(u, v));
+                dir[1].atan2(dir[0])
+            };
+            let span = (x1 > x0).then(|| [bearing(mid + half), bearing(mid - half)]);
+            let centre = intr.centre_ray();
+            let off = |a: f64, b: f64| (a.atan() - b.atan()).to_degrees();
             Some(Candidate {
                 label: o.label.clone(),
                 at,
                 look_z: look_height(fk, o.ray, pose, at).unwrap_or(floor + DEFAULT_LOOK_Z),
                 clipped: o.clipped,
+                origin: [origin[0], origin[1]],
+                span,
+                tof_m: None,
+                off_centre_deg: [off(o.ray[0], centre[0]), off(o.ray[1], centre[1])],
             })
         })
         .collect()
+}
+
+/// The camera's world position and a cv2 ray's world direction, at `pose`.
+fn camera_in_world(fk: &HeadFk, pose: &Pose, ray: [f64; 2]) -> ([f64; 3], [f64; 3]) {
+    let camera = fk.camera_in_trunk_cv2(pose.head);
+    let attitude = imu_quat(pose.imu);
+    let dir = attitude.rotate(camera.quat.rotate([ray[0], ray[1], 1.0]));
+    let offset = attitude.rotate(camera.pos);
+    ([pose.odom[0] + offset[0], pose.odom[1] + offset[1], pose.odom[2] + offset[2]], dir)
+}
+
+/// A ToF hit in the world: x/y, and its height above the floor.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Hit {
+    pub at: [f64; 2],
+    pub height: f64,
+}
+
+/// A ToF frame's returns that stand above the floor, in the world, at `pose` (the frame is
+/// fresh: its pose is the current one).
+fn tof_hits(rp: &kinematics::tof::Reprojector, ranges: &[Option<f64>; 64], pose: &Pose) -> Vec<Hit> {
+    let attitude = imu_quat(pose.imu);
+    let gravity = attitude.conjugate().rotate([0.0, 0.0, -1.0]);
+    let posture = kinematics::tof::Posture {
+        gravity,
+        trunk_height_m: (pose.odom[2] > 0.05).then_some(pose.odom[2]),
+    };
+    rp.project(ranges, pose.head, &posture)
+        .iter()
+        .filter_map(|z| match *z {
+            kinematics::tof::Zone::Hit { point, height, .. } => {
+                let w = attitude.rotate(point);
+                Some(Hit { at: [pose.odom[0] + w[0], pose.odom[1] + w[1]], height })
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// The target's distance from the camera by the ToF: the nearer half of the beams that land
+/// in the middle of its box across and stand between ankle and head height, when at least
+/// [`TOF_MIN_BEAMS`] do. The nearest of them is its front; the median of the nearer half is
+/// steadier than the nearest alone and still not the wall behind.
+pub(crate) fn tof_distance(hits: &[Hit], c: &Candidate) -> Option<f64> {
+    let [right, left] = c.span?;
+    let wrap = |a: f64| (a + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU) - std::f64::consts::PI;
+    let width = wrap(left - right);
+    let mut d: Vec<f64> = hits
+        .iter()
+        .filter(|h| (0.05..=2.0).contains(&h.height))
+        .filter(|h| {
+            let b = (h.at[1] - c.origin[1]).atan2(h.at[0] - c.origin[0]);
+            let x = wrap(b - right);
+            (0.0..=width).contains(&x)
+        })
+        .map(|h| (h.at[0] - c.origin[0]).hypot(h.at[1] - c.origin[1]))
+        .collect();
+    if d.len() < TOF_MIN_BEAMS {
+        return None;
+    }
+    d.sort_by(f64::total_cmp);
+    let near = &d[..d.len().div_ceil(2)];
+    Some(near[near.len() / 2])
 }
 
 /// The world height at which the centre ray passes above the foot at `at` — where the head
@@ -400,7 +729,7 @@ pub(crate) fn choose(
             .iter()
             .enumerate()
             .filter(|(_, c)| c.label == target.label)
-            .map(|(i, c)| (i, distance(c.at, target.at)))
+            .map(|(i, c)| (i, distance(c.at, target.track.at(now))))
             .filter(|(_, d)| *d <= gate)
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|(i, _)| i);
@@ -424,19 +753,19 @@ pub(crate) fn choose(
 ///
 /// Turn toward it in proportion to the bearing; walk in proportion to the distance left past
 /// `stop_m`, scaled by how squarely it is faced — a target behind the shoulder is turned to before
-/// it is walked to. Never closer when the target's foot is below the picture: its distance is then
-/// only an upper bound.
+/// it is walked to. Never closer when the target's distance is not known (`clipped`: its foot
+/// below the picture and no ToF on it): it is then only an upper bound. Closer than `stop_m` by
+/// more than [`BACK_BAND_M`], with the distance known and the target ahead, it backs off.
 fn walk_after(ahead: [f64; 2], stop_m: f64, clipped: bool, p: &FollowParams) -> [f64; 3] {
     let distance = ahead[0].hypot(ahead[1]);
     let bearing = ahead[1].atan2(ahead[0]);
     let vyaw = (p.k_yaw * bearing).clamp(-p.vyaw_max, p.vyaw_max);
     if distance <= stop_m {
-        // There: still, unless it is off to the side — then keep facing it.
-        return if bearing.abs() > 0.35 {
-            [0.0, 0.0, vyaw]
-        } else {
-            [0.0, 0.0, 0.0]
-        };
+        // There: keep facing it, so the head comes back to the middle.
+        let turn = if bearing.abs() > FACE_BAND { vyaw } else { 0.0 };
+        let back = !clipped && distance < stop_m - BACK_BAND_M && bearing.abs() < 0.6;
+        let vx = if back { -(p.k_dist * (stop_m - distance)).min(p.vx_back_max) } else { 0.0 };
+        return [vx, 0.0, turn];
     }
     let facing = bearing.cos().max(0.0);
     let vx = if clipped {
@@ -445,6 +774,68 @@ fn walk_after(ahead: [f64; 2], stop_m: f64, clipped: bool, p: &FollowParams) -> 
         (p.k_dist * (distance - stop_m) * facing).clamp(0.0, p.vx_max)
     };
     [vx, 0.0, vyaw]
+}
+
+/// The ToF reader: while following is on with `[follow] tof`, hold a `tof.stream` subscription
+/// and leave the newest frame in the slot; otherwise no connection.
+fn read_tof(shared: &Shared) {
+    loop {
+        let on = || shared.active.load(Ordering::Relaxed) && shared.params.load().tof;
+        if !on() {
+            shared.tof.store(None);
+            std::thread::sleep(WAKE);
+            continue;
+        }
+        let socket = shared.params.load().tof_socket.clone();
+        if let Err(why) = stream_tof(&socket, shared, &on) {
+            tracing::debug!(why, "follow: the ToF stream ended");
+        }
+        shared.tof.store(None);
+        if on() {
+            std::thread::sleep(RECONNECT);
+        }
+    }
+}
+
+/// One `tof.stream` subscription, until following stops or the stream does.
+fn stream_tof(socket: &Path, shared: &Shared, on: &dyn Fn() -> bool) -> Result<(), String> {
+    let stream = UnixStream::connect(socket).map_err(|e| format!("connect: {e}"))?;
+    stream.set_read_timeout(Some(WAKE)).map_err(|e| format!("socket: {e}"))?;
+    let mut writer = stream.try_clone().map_err(|e| format!("clone: {e}"))?;
+    let request = proto::Request::call(proto::Id::Number(SUBSCRIBE_ID), &proto::Call::TofStream);
+    let line = serde_json::to_string(&request).map_err(|e| format!("encode: {e}"))?;
+    writer
+        .write_all(format!("{line}\n").as_bytes())
+        .map_err(|e| format!("subscribe: {e}"))?;
+    let mut reader = BufReader::new(stream);
+    let mut line = String::new();
+    while on() {
+        line.clear();
+        match reader.read_line(&mut line) {
+            Ok(0) => return Err("tofd closed the stream".to_owned()),
+            Ok(_) => {}
+            Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => continue,
+            Err(e) => return Err(format!("read: {e}")),
+        }
+        let Some(frame) = serde_json::from_str::<proto::Request>(&line)
+            .ok()
+            .and_then(|r| r.as_tof_frame())
+        else {
+            continue;
+        };
+        if frame.distance_mm.len() != 64 || frame.status.len() != 64 {
+            continue;
+        }
+        let mut ranges = [None; 64];
+        for (slot, (mm, status)) in ranges.iter_mut().zip(frame.distance_mm.iter().zip(&frame.status)) {
+            // ST's target status: 5 valid, 6 and 9 valid with a wrapped or merged target.
+            if matches!(status, 5 | 6 | 9) && *mm > 0 {
+                *slot = Some(f64::from(*mm) / 1000.0);
+            }
+        }
+        shared.tof.store(Some(Arc::new(TofFrame { ranges, at: Instant::now() })));
+    }
+    Ok(())
 }
 
 /// The reader: while following is on, hold a `media.detect` subscription and leave the newest look
@@ -646,13 +1037,17 @@ mod tests {
             at,
             look_z: 0.5,
             clipped: false,
+            origin: [0.0, 0.0],
+            span: None,
+            tof_m: None,
+            off_centre_deg: [0.0, 0.0],
         }
     }
 
     fn locked(label: &str, at: [f64; 2], seen: Instant) -> Locked {
         Locked {
             label: label.into(),
-            at,
+            track: Track::new(at, noise([0.0, 0.0], at, 0.05), seen),
             look_z: 0.5,
             clipped: false,
             seen,
@@ -777,7 +1172,7 @@ mod tests {
             target: robotd_params::FollowTarget::Person,
             ..params()
         };
-        let found = candidates(&fk, &[duck, fake, real], &pose, floor, &p);
+        let found = candidates(&fk, &CameraIntrinsics::alpha(), &[duck, fake, real], &pose, floor, &p);
         assert_eq!(found.len(), 1, "{found:?}");
         assert_eq!(found[0].label, "person");
     }
@@ -786,7 +1181,7 @@ mod tests {
     /// on the right — the signs that matter on a robot.
     #[test]
     fn a_duck_on_the_right_is_turned_to_on_the_right() {
-        let mut f = Follow::new(params());
+        let mut f = Follow::new(params(), CameraIntrinsics::alpha());
         push(
             &f,
             vec![object("duck", [500.0, 600.0, 600.0, 700.0], [0.3, 0.3])],
@@ -817,10 +1212,13 @@ mod tests {
     /// A target unseen for `memory_ms` is let go, and the robot given back.
     #[test]
     fn a_lost_target_is_let_go_after_the_memory() {
-        let mut f = Follow::new(FollowParams {
-            memory_ms: 50,
-            ..params()
-        });
+        let mut f = Follow::new(
+            FollowParams {
+                memory_ms: 50,
+                ..params()
+            },
+            CameraIntrinsics::alpha(),
+        );
         push(
             &f,
             vec![object("person", [100.0, 0.0, 400.0, 900.0], [0.0, 0.3])],
@@ -837,10 +1235,205 @@ mod tests {
         assert_eq!(drive.state.target, None);
     }
 
+    /// A Gaussian from a fixed seed: the same noise every run.
+    struct Noise(u64);
+    impl Noise {
+        fn uniform(&mut self) -> f64 {
+            self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            ((self.0 >> 11) as f64 + 0.5) / (1u64 << 53) as f64
+        }
+        fn gauss(&mut self) -> f64 {
+            let (a, b) = (self.uniform(), self.uniform());
+            (-2.0 * a.ln()).sqrt() * (std::f64::consts::TAU * b).cos()
+        }
+        /// A sample with covariance `r`.
+        fn sample(&mut self, r: [[f64; 2]; 2]) -> [f64; 2] {
+            let l00 = r[0][0].sqrt();
+            let l10 = r[1][0] / l00;
+            let l11 = (r[1][1] - l10 * l10).max(0.0).sqrt();
+            let (g0, g1) = (self.gauss(), self.gauss());
+            [l00 * g0, l10 * g0 + l11 * g1]
+        }
+    }
+
+    /// The aim's bearing error, degrees rms and worst, for a person walking `path(t)` seen at 30
+    /// looks a second through pictures 60 ms old: the Kalman filter with `lead` against the
+    /// old exponential smoothing (0.12 s) aiming at the place itself.
+    fn aim_errors(path: &dyn Fn(f64) -> [f64; 2], accel: f64, lead: f64) -> ([f64; 2], [f64; 2]) {
+        let t0 = Instant::now();
+        let at = |t: f64| t0 + Duration::from_secs_f64(t);
+        let bearing = |p: [f64; 2]| p[1].atan2(p[0]);
+        let mut rng = Noise(7);
+        let mut track: Option<Track> = None;
+        let mut smooth: Option<[f64; 2]> = None;
+        let (mut kalman, mut old) = (Vec::new(), Vec::new());
+        let k = smoothing(Duration::from_secs_f64(1.0 / 30.0), 0.12);
+        for i in 0..300 {
+            let now = 1.0 + i as f64 / 30.0;
+            let taken = now - 0.06;
+            let truth = path(taken);
+            let d = truth[0].hypot(truth[1]);
+            let r = noise([0.0, 0.0], truth, foot_range_sigma(d, false));
+            let e = rng.sample(r);
+            let z = [truth[0] + e[0], truth[1] + e[1]];
+            match track.as_mut() {
+                None => track = Some(Track::new(z, r, at(taken))),
+                Some(t) => {
+                    t.predict(at(taken), accel);
+                    t.update(z, r);
+                }
+            }
+            let s = smooth.get_or_insert(z);
+            *s = [s[0] + k * (z[0] - s[0]), s[1] + k * (z[1] - s[1])];
+            if now < 2.0 {
+                continue; // a second to lock on and learn the pace
+            }
+            // Where the head will be looking once it gets there: `lead` from now.
+            let goal = bearing(path(now + lead));
+            let aim = track.as_ref().unwrap().at(at(now + lead));
+            kalman.push((bearing(aim) - goal).to_degrees());
+            old.push((bearing(*s) - goal).to_degrees());
+        }
+        let stats = |v: &[f64]| {
+            let rms = (v.iter().map(|x| x * x).sum::<f64>() / v.len() as f64).sqrt();
+            [rms, v.iter().fold(0.0f64, |m, x| m.max(x.abs()))]
+        };
+        (stats(&kalman), stats(&old))
+    }
+
+    /// **The point of the filter.** A person crossing 1 m/s, 1.5 m in front: smoothing aims
+    /// 12-17° behind where the head arrives, the Kalman filter with the lead within a few
+    /// degrees — well inside the ±19° each side of the picture's middle. And a person standing
+    /// still is not made to jitter much by the velocity it estimates.
+    #[test]
+    fn the_filter_keeps_up_with_a_person_crossing_and_stays_calm_on_one_standing() {
+        let p = FollowParams::default();
+        let lead = p.lead_ms / 1000.0;
+        let crossing = |t: f64| [1.5, -2.0 + 1.0 * t];
+        let (kalman, old) = aim_errors(&crossing, p.accel_mps2, lead);
+        eprintln!("crossing: kalman rms {:.1} max {:.1} | smoothed rms {:.1} max {:.1}", kalman[0], kalman[1], old[0], old[1]);
+        // Worst case: as they pass in front, where the bearing turns fastest.
+        assert!(old[1] > 12.0, "the old way lags: {old:?}");
+        assert!(kalman[1] < 6.0, "{kalman:?}");
+        let standing = |_: f64| [1.5, 0.3];
+        let (kalman, _) = aim_errors(&standing, p.accel_mps2, lead);
+        eprintln!("standing: kalman rms {:.1} max {:.1}", kalman[0], kalman[1]);
+        assert!(kalman[0] < 2.5 && kalman[1] < 6.0, "{kalman:?}");
+        // Walking away and coming back: along the line of sight, the bearing is easy.
+        let away = |t: f64| [0.8 * t, 0.2];
+        let (kalman, _) = aim_errors(&away, p.accel_mps2, lead);
+        assert!(kalman[0] < 2.0, "{kalman:?}");
+    }
+
+    /// The tuning sweep behind the defaults: `cargo test -p robotd tuning_sweep -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn tuning_sweep() {
+        let crossing = |t: f64| [1.5, -2.0 + 1.0 * t];
+        let near = |t: f64| [0.8, -1.3 + 0.7 * t];
+        let standing = |_: f64| [1.5, 0.3];
+        // Back and forth across, 1.07 m/s, turning on the spot every 1.5 s.
+        let zigzag = |t: f64| {
+            let ph = (t / 3.0).rem_euclid(1.0);
+            [1.5, -0.8 + 1.6 * if ph < 0.5 { 2.0 * ph } else { 2.0 - 2.0 * ph }]
+        };
+        for accel in [0.5, 1.0, 1.5, 2.0, 3.0, 5.0] {
+            for lead in [0.0, 0.15, 0.25, 0.35] {
+                let (c, oc) = aim_errors(&crossing, accel, lead);
+                let (n, _) = aim_errors(&near, accel, lead);
+                let (s, os) = aim_errors(&standing, accel, lead);
+                let (z, oz) = aim_errors(&zigzag, accel, lead);
+                eprintln!("accel {accel:.1} lead {lead:.2}: crossing {:.1}/{:.1} near {:.1}/{:.1} standing {:.1}/{:.1} zigzag {:.1}/{:.1} | old crossing {:.1}/{:.1} standing {:.1}/{:.1} zigzag {:.1}/{:.1}", c[0], c[1], n[0], n[1], s[0], s[1], z[0], z[1], oc[0], oc[1], os[0], os[1], oz[0], oz[1]);
+            }
+        }
+    }
+
+    /// The filter learns a steady walk's velocity and carries the place on it, but not forever.
+    #[test]
+    fn a_steady_walk_is_carried_on_its_velocity_for_a_while() {
+        let t0 = Instant::now();
+        let r = noise([0.0, 0.0], [1.0, 0.0], 0.02);
+        let mut t = Track::new([1.0, 0.0], r, t0);
+        for i in 1..=30 {
+            let at = t0 + Duration::from_millis(33 * i);
+            t.predict(at, 1.5);
+            t.update([1.0, 0.033 * i as f64], r);
+        }
+        let v = t.velocity();
+        assert!((v[1] - 1.0).abs() < 0.15 && v[0].abs() < 0.1, "{v:?}");
+        let last = t0 + Duration::from_millis(990);
+        let ahead = t.at(last + Duration::from_millis(300));
+        assert!((ahead[1] - (t.x[1] + 0.3 * v[1])).abs() < 1e-9);
+        // Unseen for seconds, it does not run off: COAST_S at most.
+        let far = t.at(last + Duration::from_secs(5));
+        assert!((far[1] - (t.x[1] + COAST_S * v[1])).abs() < 1e-9);
+    }
+
+    /// The ToF's distance: the nearer half of the beams in the middle of the box, above the
+    /// floor — not the wall behind, not a chair beside, not the floor.
+    #[test]
+    fn the_tof_measures_the_target_not_the_wall_behind_or_a_chair_beside() {
+        let mut c = candidate("person", [2.0, 0.0]);
+        c.span = Some([-0.1, 0.1]);
+        let hit = |x: f64, y: f64, height: f64| Hit { at: [x, y], height };
+        let hits = [
+            hit(0.62, 0.0, 0.5),  // the person
+            hit(0.60, 0.02, 0.9), // the person
+            hit(0.65, -0.03, 1.2), // the person
+            hit(2.5, 0.05, 0.8),  // the wall behind, between their legs
+            hit(0.3, 0.3, 0.4),   // a chair to the left, outside the box's middle
+            hit(0.4, 0.0, 0.01),  // the floor
+        ];
+        let d = tof_distance(&hits, &c).expect("in the beams");
+        assert!((0.59..=0.63).contains(&d), "{d}");
+        assert_eq!(tof_distance(&hits[3..], &c), None, "the wall alone is one beam: not enough");
+        c.span = None;
+        assert_eq!(tof_distance(&hits, &c), None);
+    }
+
+    /// Too close with the distance known, it backs off; with only an upper bound, it does not.
+    /// At the stop distance it keeps facing the target, so the head comes back to the middle.
+    #[test]
+    fn too_close_backs_off_when_the_distance_is_known() {
+        let p = FollowParams::default();
+        let [vx, _, _] = walk_after([0.15, 0.0], 0.30, false, &p);
+        assert!(vx < 0.0 && vx >= -p.vx_back_max, "{vx}");
+        assert_eq!(walk_after([0.15, 0.0], 0.30, true, &p)[0], 0.0, "clipped: no distance to trust");
+        assert_eq!(walk_after([0.27, 0.0], 0.30, false, &p), [0.0, 0.0, 0.0], "inside the band: still");
+        let [vx, _, vyaw] = walk_after([0.25, 0.08], 0.30, false, &p);
+        assert_eq!(vx, 0.0);
+        assert!(vyaw > 0.0, "keeps facing it");
+        let no_back = FollowParams { vx_back_max: 0.0, ..p };
+        assert_eq!(walk_after([0.15, 0.0], 0.30, false, &no_back)[0], 0.0);
+    }
+
+    /// The head puts the target in the middle of the picture, not on the lens axis: a target
+    /// seen through the centre ray is where the head already looks, and the state says it is
+    /// 0° off the middle.
+    #[test]
+    fn the_target_is_kept_in_the_middle_of_the_picture() {
+        let intr = CameraIntrinsics::alpha();
+        let centre = intr.centre_ray();
+        assert!(centre[0].atan().to_degrees().abs() > 4.0, "this lens is off centre: {centre:?}");
+        let fk = HeadFk::alpha();
+        let pose = standing();
+        let floor = floor_z(&pose, kinematics::Model::alpha().trunk_height_m());
+        let mut box_px = [310.0, 300.0, 410.0, 980.0]; // a person in the middle across
+        let mut o = object("person", box_px, intr.upright_ray(360.0, 980.0));
+        o.ray = intr.upright_ray(360.0, 640.0);
+        let found = candidates(&fk, &intr, &[o.clone()], &pose, floor, &params());
+        assert!(found[0].off_centre_deg[0].abs() < 0.2, "{:?}", found[0].off_centre_deg);
+        box_px[0] += 200.0;
+        box_px[2] += 200.0;
+        o.ray = intr.upright_ray(560.0, 640.0);
+        let found = candidates(&fk, &intr, &[o], &pose, floor, &params());
+        assert!(found[0].off_centre_deg[0] > 8.0, "right of the middle: {:?}", found[0].off_centre_deg);
+    }
+
     /// Off is off.
     #[test]
     fn switched_off_asks_for_nothing() {
-        let mut f = Follow::new(FollowParams::default());
+        let mut f = Follow::new(FollowParams::default(), CameraIntrinsics::alpha());
         push(&f, vec![object("duck", [0.0; 4], [0.0, 0.3])]);
         assert_eq!(f.tick(&standing(), 0.0, Instant::now()), None);
     }
