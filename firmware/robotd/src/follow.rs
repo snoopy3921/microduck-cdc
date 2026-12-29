@@ -135,6 +135,22 @@ pub struct Follow {
     projected: u64,
     /// The floor's height when odometry has none yet — see [`floor_z`].
     trunk_height: f64,
+    /// The poses of the last [`POSE_HISTORY`], newest last: a look is projected with the pose of
+    /// when its picture was taken.
+    poses: std::collections::VecDeque<(Instant, Pose)>,
+}
+
+/// How far back poses are kept: the oldest picture a look can answer for (inference, the camera
+/// and a stall or two).
+const POSE_HISTORY: Duration = Duration::from_millis(600);
+
+/// The pose nearest `at` in `poses`, or `current` with none.
+fn pose_at(poses: &std::collections::VecDeque<(Instant, Pose)>, at: Instant, current: &Pose) -> Pose {
+    poses
+        .iter()
+        .min_by_key(|(t, _)| if *t > at { *t - at } else { at - *t })
+        .map(|(_, p)| *p)
+        .unwrap_or(*current)
 }
 
 impl Follow {
@@ -166,6 +182,7 @@ impl Follow {
             target: None,
             projected: 0,
             trunk_height: kinematics::Model::alpha().trunk_height_m(),
+            poses: std::collections::VecDeque::new(),
         }
     }
 
@@ -180,6 +197,14 @@ impl Follow {
             return None;
         }
         let params = self.shared.params.load_full();
+        self.poses.push_back((now, *pose));
+        while self
+            .poses
+            .front()
+            .is_some_and(|(t, _)| now.saturating_duration_since(*t) > POSE_HISTORY)
+        {
+            self.poses.pop_front();
+        }
         let sighting = self.shared.latest.load_full();
         let fresh = sighting
             .as_ref()
@@ -198,9 +223,16 @@ impl Follow {
             && s.seq != self.projected
         {
             self.projected = s.seq;
-            let floor = floor_z(pose, self.trunk_height) + params.floor_offset_m;
-            let found = candidates(&self.fk, &s.seen.objects, pose, floor, &params);
-            if let Some(i) = choose(self.target.as_ref(), &found, pose, &params, s.at) {
+            // The picture is older than its answer: inference plus the camera's own delay.
+            let age = (s.seen.took_ms.max(0.0) + params.frame_delay_ms).min(500.0);
+            let taken = s
+                .at
+                .checked_sub(Duration::from_secs_f64(age / 1000.0))
+                .unwrap_or(s.at);
+            let then = pose_at(&self.poses, taken, pose);
+            let floor = floor_z(&then, self.trunk_height) + params.floor_offset_m;
+            let found = candidates(&self.fk, &s.seen.objects, &then, floor, &params);
+            if let Some(i) = choose(self.target.as_ref(), &found, &then, &params, s.at) {
                 let c = &found[i];
                 if self.target.as_ref().is_none_or(|t| t.label != c.label) {
                     tracing::info!(label = %c.label, at = ?c.at, "follow: locked on");

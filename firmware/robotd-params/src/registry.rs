@@ -1028,6 +1028,11 @@ pub const REGISTRY: &[Entry] = &[
         "How far the target may move between looks and still be the same one, metres",
     ),
     entry(
+        "follow.frame_delay_ms",
+        Kind::Float,
+        "Picture age beyond inference, milliseconds: looks are projected with the pose of that moment",
+    ),
+    entry(
         "follow.duck_stop_m",
         Kind::Float,
         "Distance kept from a duck, metres",

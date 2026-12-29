@@ -115,7 +115,7 @@
 # 12-27 13:55 walk6r 12998 (walk6z: even legs + jerk cost, then a fixed 0.5 m/s run command; contract lin_vel_x widened to ±0.6) in walk and stand_test (user: "đi bộ với chạy nạp cho t thử trước đi"). walk6y3 9000 was d32bf4c2b4e02cc46987094fc6e1308b.
 # 12-27 17:25 walk6r2 14997 (walk6r + run command 0.6, run-progress reward, looser jerk cost when running; contract lin_vel_x ±0.6) in walk and stand_test (user: "nạp t chạy thử"). walk6r 12998 was 17337170fa5f7db8dd6537550f59c324.
 # 12-27 21:30 walk6r3 16996 (walk6r2 + calm run: lower jerk slack, clearance + lean penalties when running; contract ±0.6) in walk and stand_test (user: "nạp"), after the zero re-tune. walk6r2 14997 was b868939d9fcfb25ca26fe63530040434.
-# 12-29 walk7hbt 27994 (head anywhere for Follow, back 0.4, turn 2.0/1.0, head jerk cost; pack with the trained head and twist ranges) in walk and stand_test. walk6r3 16996 was 0ca3e7b00eae10f75e1b3cc1b6b0db3d.
+# 12-29 walk7hbt 27994 (head anywhere for Follow, back 0.4, turn 2.0/1.0, head jerk cost; pack with the trained head and twist ranges) in walk and stand_test (user: deploy when the duck is up). walk6r3 16996 was 0ca3e7b00eae10f75e1b3cc1b6b0db3d.
 "walk" = "/opt/robot/microduck-cdc/models/e4048556b02336fbf984cff90b489c37/policy.onnx"
 "sitstand" = "/opt/robot/feetech-ft5-r5/models/1c94934c6421ec72ed48079cea749668/policy.onnx"
 "stand" = "none"
@@ -379,14 +379,16 @@ upright_handover_s = 0.3
 # overlay detector (that would be [person_detector] in /etc/robot/robotd.toml, the file mediad reads).
 [follow]
 # 12-28 15:35 off again: even at 2 looks/s the board sat at 100 C with the CPU throttled to 408 MHz.
-# 12-29 on with the fan (51-55 C at 8 looks/s).
 "enabled" = true
-target = "person"
+"target" = "person"
 head = true
-# 12-29 walk on with walk7hbt, at most the trained speeds (0.3 forward, 1.0 half turn).
+# 12-29 walk on (user: "h cả vịt follow dc chưa"), at most the trained speeds (walk7hbt: 0.3 forward, 1.0 half turn).
 walk = true
 vx_max = 0.3
 vyaw_max = 1.0
 # The default 8 looks/s while tracking took the board to 99 C in a minute (with mediad and Tailscale); 2/s.
-search_hz = 1.0
+# 12-29 searching at 8 looks/s too (user: "t ra lệnh tìm 8l/s"), fan fitted.
+search_hz = 8.0
 "track_hz" = 8.0
+# 12-29 looks projected with the pose of when the picture was taken: inference (took_ms) + this.
+frame_delay_ms = 50.0

@@ -1697,6 +1697,11 @@ pub struct FollowParams {
     /// How far a target may have moved between two looks and still be the same one, metres.
     /// Another duck or person farther than this from where the target was is somebody else.
     pub gate_m: f64,
+    /// How long before a look's answer its picture was taken, beyond the inference time `mediad`
+    /// reports (`took_ms`): exposure, the ISP and the frame queue, milliseconds. A look is projected
+    /// with the head and trunk pose of that moment, not of its arrival; walking, the head swings
+    /// 10-20 degrees in 100 ms, and the arrival pose threw every sighting off by that much.
+    pub frame_delay_ms: f64,
     /// Distance kept from a duck, metres, trunk to its foot.
     pub duck_stop_m: f64,
     /// Distance kept from a person, metres, trunk to their feet.
@@ -1730,6 +1735,7 @@ impl Default for FollowParams {
             track_hz: detect.track_hz,
             memory_ms: 1500,
             gate_m: 0.5,
+            frame_delay_ms: 50.0,
             duck_stop_m: 0.20,
             person_stop_m: 0.30,
             max_range_m: 3.0,
@@ -1783,6 +1789,9 @@ impl FollowParams {
             if !positive(v) {
                 return Some((key, "must be above 0"));
             }
+        }
+        if !self.frame_delay_ms.is_finite() || !(0.0..=300.0).contains(&self.frame_delay_ms) {
+            return Some(("frame_delay_ms", "must be between 0 and 300"));
         }
         if !(0.0..=1.0).contains(&self.duck_veto) {
             return Some(("duck_veto", "must be between 0 and 1"));
