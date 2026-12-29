@@ -43,8 +43,8 @@ button:focus-visible { outline: 2px solid var(--yellow); outline-offset: 2px; }
 .stop kbd { margin-left: 10px; padding: 2px 7px; border-radius: 5px; background: rgba(255, 255, 255, 0.22); font: inherit; font-size: 12px; font-weight: 500; }
 .stop-err { order: 2; max-width: 34ch; padding: 8px 12px; border-radius: 10px; background: rgba(120, 12, 16, 0.85); }
 
-.pose { position: absolute; left: var(--pad); bottom: 132px; width: 200px; height: 230px; filter: drop-shadow(0 4px 14px rgba(0, 0, 0, 0.5)); }
-.tof { position: absolute; right: var(--pad); bottom: 136px; width: 168px; height: 168px; display: grid; grid-template-columns: repeat(8, 1fr); gap: 2px; }
+.pose { position: absolute; left: var(--pad); bottom: 160px; width: 200px; height: 230px; filter: drop-shadow(0 4px 14px rgba(0, 0, 0, 0.5)); }
+.tof { position: absolute; right: var(--pad); bottom: 164px; width: 168px; height: 168px; display: grid; grid-template-columns: repeat(8, 1fr); gap: 2px; }
 .tof i { border-radius: 3px; background: rgba(12, 16, 20, 0.3); }
 
 .tiles { position: absolute; left: var(--pad); right: var(--pad); bottom: var(--pad); display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: var(--gap); }
@@ -83,7 +83,7 @@ button:focus-visible { outline: 2px solid var(--yellow); outline-offset: 2px; }
 
 @media (max-width: 1100px) {
   .tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  .pose { bottom: 244px; } .tof { bottom: 248px; width: 136px; height: 136px; }
+  .pose { bottom: 284px; } .tof { bottom: 288px; width: 136px; height: 136px; }
 }
 
 .login { width: min(340px, calc(100vw - 32px)); margin: 24vh auto 0; display: flex; flex-direction: column; gap: 14px; }
@@ -219,10 +219,12 @@ button:focus-visible { outline: 2px solid var(--yellow); outline-offset: 2px; }
 .vk-feed i { color: var(--dim); } .vk-none { color: var(--dim); }
 .vk-skills { margin: 8px 0; color: var(--dim); font-size: 13px; } .vk-skills ul { margin: 6px 0 0; padding-left: 18px; } .vk-skills code { color: #FFF; }
 
-/* Nút lái nổi trên Tổng quan: giữa, phía trên hàng ô số liệu */
-.mv-float { position: absolute; left: 50%; transform: translateX(-50%); bottom: 132px; padding: 10px 12px 8px; border-radius: 16px; background: var(--glass); border: 1px solid var(--edge); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); display: flex; flex-direction: column; align-items: center; gap: 8px; }
-.mv-float .mv-pad { grid-template-columns: repeat(3, 60px); grid-template-rows: repeat(2, 60px); gap: 6px; margin: 0; }
-.mv-float .mv-key { background: rgba(35, 42, 49, 0.55); } .mv-float .mv-key b { font-size: 24px; } .mv-float .mv-key span { font-size: 10px; }
-.mv-float .mv-start { height: 34px; }
-.mv-note { margin: 0; font-size: 12px; color: var(--dim); max-width: 200px; text-align: center; } .mv-note.mv-bad { color: #FFA3A3; }
-@media (max-width: 1100px) { .mv-float { bottom: 244px; } }
+/* Ô Lái trong hàng số liệu (thay ô tay cầm): 5 nút nhỏ, trạng thái tay cầm cạnh nhãn */
+.mv-tile { padding-bottom: 8px; }
+.mv-tile .label { display: flex; justify-content: space-between; gap: 6px; white-space: nowrap; overflow: hidden; }
+.mv-padstate { overflow: hidden; text-overflow: ellipsis; font-size: 12px; }
+.mv-tile .mv-pad { grid-template-columns: repeat(3, 1fr); grid-template-rows: repeat(2, 26px); gap: 4px; margin: 5px 0 5px; }
+.mv-tile .mv-key { flex-direction: row; gap: 0; border-radius: 7px; background: rgba(35, 42, 49, 0.55); }
+.mv-tile .mv-key b { font-size: 16px; } .mv-tile .mv-key span { display: none; }
+.mv-tile .mv-start { height: 22px; padding: 0 10px; font-size: 12px; border-radius: 6px; align-self: flex-start; }
+.mv-tile .note.mv-bad { color: #FFA3A3; }

@@ -1,4 +1,4 @@
-// Trang chính. Tab Tổng quan: hình camera phủ kín màn hình, số liệu và nút lái nổi trong suốt lên trên. Các tab khác không mở ToF;
+// Trang chính. Tab Tổng quan: hình camera phủ kín màn hình, số liệu nổi trong suốt lên trên, nút lái ở ô tay cầm. Các tab khác không mở ToF;
 // camera thì giữ thêm CAMERA_LINGER_MS sau khi rời Tổng quan, vì mediad tắt hẳn cảm biến khi không còn ai xem và bật lại mất 1-2 s.
 //
 // Backend là duck-web (Rust, firmware/duck-web): trạng thái và lệnh qua /ws (link.js), 10 lần/giây.
@@ -211,7 +211,7 @@ function Tiles({ st, live, cam, tof }) {
       : { value: '—', note: CAMERA[cam.state] || 'Chưa có hình', kind: cam.state === 'error' ? 'bad' : null }} />
     <${Tile} label="ToF" ...${tof.state === 'ready' ? near ? { value: near[0], unit: near[1], note: 'Vật gần nhất' } : { value: '—', note: 'Không có vật trong tầm đo' }
       : { value: '—', note: TOF[tof.state] || 'Không đọc được', kind: tof.state === 'error' ? 'bad' : null }} />
-    <${Tile} label="Tay cầm" ...${pad.known ? { value: pad.connected ? 'Đã nối' : 'Chưa nối', note: pad.connected ? (pad.name || '') : 'Bật tay cầm để nối' } : off} />
+    <${Move} st=${st} live=${live && all.posture !== 'absent'} pad=${pad.known ? pad.connected ? `Tay cầm: ${pad.name || 'đã nối'}` : 'Tay cầm: chưa nối' : 'Tay cầm: —'} />
     <${Tile} label="Nhiệt độ" ...${isNum(cpu.c) ? { value: num(cpu.c), unit: '°C', kind: cpu.throttled ? 'bad' : cpu.hot ? 'warn' : null,
       note: cpu.throttled ? 'Quá nóng, đã giảm xung' : cpu.hot ? 'Hơi nóng' : 'Bo mạch' } : off} />
   </section>`;
@@ -280,7 +280,6 @@ function Overview({ onAuth }) {
     </header>
     ${tab === 'config' ? html`<${Config} st=${st} live=${running} onAuth=${onAuth} />` : tab === 'diary' ? html`<${Diary} onAuth=${onAuth} />` : tab === 'vosk' ? html`<${Vosk} onAuth=${onAuth} />` : tab === 'action' ? html`<${Action} st=${st} live=${running} onAuth=${onAuth} />` : tab === 'servo' ? html`<${Servos} st=${st} live=${running} onAuth=${onAuth} />` : html`
       <${Pose} st=${st} live=${running} />
-      <${Move} st=${st} live=${running} compact />
       ${tof.state === 'ready' ? html`<${TofGrid} tof=${tof} />` : null}
       <${Tiles} st=${st} live=${live} cam=${cam} tof=${tof} />`}
   </main>`;
