@@ -238,13 +238,25 @@ impl Follow {
             let found = candidates(&self.fk, &s.seen.objects, &then, floor, &params);
             if let Some(i) = choose(self.target.as_ref(), &found, &then, &params, s.at) {
                 let c = &found[i];
-                if self.target.as_ref().is_none_or(|t| t.label != c.label) {
-                    tracing::info!(label = %c.label, at = ?c.at, "follow: locked on");
-                }
+                let (at, look_z) = match self.target.as_ref().filter(|t| t.label == c.label) {
+                    // The same one again: move toward the new look by a share set by the time
+                    // since the last, so the rate of looks does not change how calm it is.
+                    Some(t) => {
+                        let k = smoothing(s.at.saturating_duration_since(t.seen), params.smooth_s);
+                        (
+                            [t.at[0] + k * (c.at[0] - t.at[0]), t.at[1] + k * (c.at[1] - t.at[1])],
+                            t.look_z + k * (c.look_z - t.look_z),
+                        )
+                    }
+                    None => {
+                        tracing::info!(label = %c.label, at = ?c.at, "follow: locked on");
+                        (c.at, c.look_z)
+                    }
+                };
                 self.target = Some(Locked {
                     label: c.label.clone(),
-                    at: c.at,
-                    look_z: c.look_z,
+                    at,
+                    look_z,
                     clipped: c.clipped,
                     seen: s.at,
                 });
@@ -286,6 +298,15 @@ impl Follow {
         state.twist = twist;
         Some(Drive { head, twist, state })
     }
+}
+
+/// The share of the way to a new look the target moves, `dt` after the last: an exponential
+/// filter with time constant `tau` seconds, whatever the rate of looks.
+pub(crate) fn smoothing(dt: Duration, tau: f64) -> f64 {
+    if tau <= 0.0 {
+        return 1.0;
+    }
+    1.0 - (-dt.as_secs_f64() / tau).exp()
 }
 
 /// How many of each label a look found.
@@ -665,6 +686,15 @@ mod tests {
     /// **Locked on is locked on.** Two people in view, the robot following the one on the left:
     /// a nearer one appearing on the right does not take over, and the left one, having moved a
     /// little, is still the one.
+    #[test]
+    fn smoothing_is_as_calm_at_30_looks_a_second_as_at_8() {
+        // What is left of a step after one second of looks, at each rate.
+        let left = |hz: f64| (1.0 - smoothing(Duration::from_secs_f64(1.0 / hz), 0.12)).powf(hz);
+        assert!((left(8.0) - left(30.0)).abs() < 1e-9);
+        assert!((left(30.0) - (-1.0f64 / 0.12).exp()).abs() < 1e-9);
+        assert_eq!(smoothing(Duration::from_millis(33), 0.0), 1.0);
+    }
+
     #[test]
     fn a_locked_target_is_kept_over_a_nearer_stranger() {
         let now = Instant::now();

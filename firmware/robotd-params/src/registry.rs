@@ -1033,6 +1033,11 @@ pub const REGISTRY: &[Entry] = &[
         "Picture age beyond inference, milliseconds: looks are projected with the pose of that moment",
     ),
     entry(
+        "follow.smooth_s",
+        Kind::Float,
+        "Time constant the target's position is smoothed with, seconds: as calm at any look rate",
+    ),
+    entry(
         "follow.duck_stop_m",
         Kind::Float,
         "Distance kept from a duck, metres",

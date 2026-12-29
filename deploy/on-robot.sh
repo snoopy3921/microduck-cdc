@@ -53,6 +53,9 @@ go_back() {
 case "$ACTION" in
 install)
   (cd "$STAGE" && sha256sum -c --quiet SHA256SUMS)
+  # A config the new robotd refuses would only be found by the restart, whose way back is the stock
+  # robotd (12-29: follow.search_hz 30 over a cap of 15). Asked first, nothing on the robot changes.
+  "$STAGE/robotd" validate-config "$STAGE/robotd.toml" || { echo "config/robotd.toml refused by this robotd: nothing installed" >&2; exit 1; }
   relaxed
   REL="$BASE/releases/$(date +%Y%m%d-%H%M%S)-$(sha256sum "$STAGE/robotd" | cut -c1-8)"
   # Our get-up network. Its folder is named after its content, so an older one is never overwritten.

@@ -53,11 +53,25 @@ struct Cli {
     /// With --probe, write the last model input here as a PPM.
     #[arg(long)]
     dump: Option<PathBuf>,
+    /// With --probe, write every look's model input into this directory as `NNNN.ppm`.
+    #[arg(long)]
+    dump_dir: Option<PathBuf>,
+    /// Run the model on every `.ppm` model input in this directory, print each answer, and exit.
+    #[arg(long)]
+    replay: Option<PathBuf>,
+    /// The `.rknn` to run, in place of `[person_detector]`'s.
+    #[arg(long)]
+    model: Option<PathBuf>,
+    /// The confidence a box needs, in place of `[person_detector]`'s: it belongs to the model,
+    /// and a model of our own quantises its scores its own way.
+    #[arg(long)]
+    threshold: Option<f32>,
 }
 
 /// What a look needs that does not change between looks.
 struct Setup {
     model: rknn::Model,
+    head: look::Head,
     threshold: f32,
     intr: CameraIntrinsics,
 }
@@ -71,23 +85,24 @@ fn setup(cli: &Cli) -> Result<Setup, String> {
         }
     };
     let kind = robotd_params::detector_kind(Some("person")).ok_or("this build has no person detector")?;
-    let model = params
-        .person_detector
-        .models_for(kind)
-        .into_iter()
-        .find(|p| p.extension().is_some_and(|e| e == "rknn"))
-        .ok_or("no .rknn person model configured")?;
-    let threshold = params.person_detector.threshold(kind);
+    let model = match &cli.model {
+        Some(m) => m.clone(),
+        None => params
+            .person_detector
+            .models_for(kind)
+            .into_iter()
+            .find(|p| p.extension().is_some_and(|e| e == "rknn"))
+            .ok_or("no .rknn person model configured")?,
+    };
+    let threshold = cli.threshold.unwrap_or_else(|| params.person_detector.threshold(kind));
     // The IMX219 is the alpha family's camera; a per-robot solve overrides it, as in mediad.
     let intr = params.media.intrinsics.clone().unwrap_or_else(|| {
         if v4l2::find_subdev("imx219").is_some() { CameraIntrinsics::alpha() } else { CameraIntrinsics::beta() }
     });
     let model = rknn::Model::load(&model)?;
-    if model.out_shape[0] != 5 {
-        return Err(format!("the person model answers {:?}, [5, anchors] wanted", model.out_shape));
-    }
-    tracing::info!(threshold, fx = intr.fx, "ready");
-    Ok(Setup { model, threshold, intr })
+    let head = look::Head::from_shapes(&model.out_shapes)?;
+    tracing::info!(threshold, fx = intr.fx, head = if matches!(head, look::Head::Cut { .. }) { "cut" } else { "whole" }, "ready");
+    Ok(Setup { model, head, threshold, intr })
 }
 
 /// A camera with its exposure loop.
@@ -147,6 +162,58 @@ impl Camera {
     }
 }
 
+/// The model on one prepared input: boxes in input pixels.
+fn detect(s: &mut Setup, input: &mut [u8]) -> Result<Vec<look::Det>, String> {
+    let side = s.model.side;
+    let quant: Option<Vec<(i32, f32)>> = s.model.out_quant.iter().copied().collect();
+    Ok(match (&s.head, quant) {
+        (look::Head::Cut { scales }, Some(q)) => {
+            let outs = s.model.infer_int8(input)?;
+            look::decode_cut_int8(&outs, &q, scales, side, s.threshold, 0.45, 20)
+        }
+        (look::Head::Cut { scales }, None) => look::decode_cut(&s.model.infer(input)?, scales, side, s.threshold, 0.45, 20),
+        (look::Head::Whole { anchors }, _) => look::decode(&s.model.infer(input)?[0], *anchors, side, s.threshold, 0.45, 20),
+    })
+}
+
+/// Every `.ppm` model input in `dir` through the model: one line each.
+fn replay(s: &mut Setup, dir: &Path) -> Result<(), String> {
+    let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
+        .map_err(|e| format!("{}: {e}", dir.display()))?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|e| e == "ppm"))
+        .collect();
+    files.sort();
+    let side = s.model.side;
+    let header = format!("P6\n{side} {side}\n255\n");
+    let mut total = 0.0;
+    for f in &files {
+        let bytes = std::fs::read(f).map_err(|e| format!("{}: {e}", f.display()))?;
+        let Some(body) = bytes.strip_prefix(header.as_bytes()) else {
+            return Err(format!("{}: not a {side}x{side} P6", f.display()));
+        };
+        let mut input = body.to_vec();
+        let t = Instant::now();
+        let dets = detect(s, &mut input)?;
+        let ms = t.elapsed().as_secs_f64() * 1000.0;
+        total += ms;
+        println!(
+            "{} {ms:5.1} ms {}",
+            f.file_name().unwrap_or_default().to_string_lossy(),
+            dets.iter().map(|d| format!("{:.3} [{:.1} {:.1} {:.1} {:.1}]", d.score, d.b[0], d.b[1], d.b[2], d.b[3])).collect::<Vec<_>>().join(" ")
+        );
+    }
+    println!("mean {:.1} ms over {}", total / files.len().max(1) as f64, files.len());
+    Ok(())
+}
+
+fn write_ppm(path: &Path, side: usize, rgb: &[u8]) -> Result<(), String> {
+    let mut f = std::fs::File::create(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    write!(f, "P6\n{side} {side}\n255\n").map_err(|e| e.to_string())?;
+    f.write_all(rgb).map_err(|e| e.to_string())
+}
+
 /// One look at `frame`: the answer, and how long the work took.
 fn look_at(s: &mut Setup, cam: &Camera, frame: &v4l2::Frame, input: &mut Vec<u8>) -> Result<(Vec<proto::SeenObject>, f64), String> {
     let t = Instant::now();
@@ -154,9 +221,7 @@ fn look_at(s: &mut Setup, cam: &Camera, frame: &v4l2::Frame, input: &mut Vec<u8>
     input.resize(side * side * 3, 0);
     look::to_input(&frame.data, cam.cap.stride, &cam.lb, input);
     let prep = t.elapsed();
-    let out = s.model.infer(input)?;
-    let n = s.model.out_shape[1];
-    let dets = look::decode(&out, n, side, s.threshold, 0.45, 20);
+    let dets = detect(s, input)?;
     let [_, fh] = look::upright_frame(&s.intr).map(|v| v as f64);
     let objects = dets
         .iter()
@@ -374,6 +439,10 @@ fn probe(cli: &Cli, mut s: Setup, looks: u32) -> Result<(), String> {
             cam.grab(Duration::from_millis(200), &mut frame)?;
         }
         let (objects, took) = look_at(&mut s, &cam, &frame, &mut input)?;
+        if let Some(dir) = &cli.dump_dir {
+            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+            write_ppm(&dir.join(format!("{i:04}.ppm")), s.model.side, &input)?;
+        }
         let age = (v4l2::monotonic_ns() - frame.at_ns) as f64 / 1e6;
         let luma = look::mean_luma(&frame.data, cam.cap.stride, cam.cap.width, cam.cap.height);
         println!(
@@ -386,10 +455,7 @@ fn probe(cli: &Cli, mut s: Setup, looks: u32) -> Result<(), String> {
         println!("{}", s.model.perf_detail());
     }
     if let Some(path) = &cli.dump {
-        let side = s.model.side;
-        let mut f = std::fs::File::create(path).map_err(|e| e.to_string())?;
-        write!(f, "P6\n{side} {side}\n255\n").map_err(|e| e.to_string())?;
-        f.write_all(&input).map_err(|e| e.to_string())?;
+        write_ppm(path, s.model.side, &input)?;
     }
     Ok(())
 }
@@ -410,13 +476,20 @@ fn main() {
         .with_writer(std::io::stderr)
         .init();
     let cli = Cli::parse();
-    let s = match setup(&cli) {
+    let mut s = match setup(&cli) {
         Ok(s) => s,
         Err(e) => {
             tracing::error!(error = %e, "cannot start");
             std::process::exit(1);
         }
     };
+    if let Some(dir) = &cli.replay {
+        if let Err(e) = replay(&mut s, dir) {
+            eprintln!("replay: {e}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if let Some(n) = cli.probe {
         if let Err(e) = probe(&cli, s, n) {
             eprintln!("probe: {e}");

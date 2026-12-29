@@ -379,7 +379,7 @@ upright_handover_s = 0.3
 # overlay detector (that would be [person_detector] in /etc/robot/robotd.toml, the file mediad reads).
 [follow]
 # 12-28 15:35 off again: even at 2 looks/s the board sat at 100 C with the CPU throttled to 408 MHz.
-"enabled" = false
+"enabled" = true
 "target" = "person"
 head = true
 # 12-29 walk on (user: "h cả vịt follow dc chưa"), at most the trained speeds (walk7hbt: 0.3 forward, 1.0 half turn).
@@ -388,8 +388,11 @@ vx_max = 0.3
 vyaw_max = 1.0
 # The default 8 looks/s while tracking took the board to 99 C in a minute (with mediad and Tailscale); 2/s.
 # 12-29 searching at 8 looks/s too (user: "t ra lệnh tìm 8l/s"), fan fitted.
-search_hz = 8.0
-"track_hz" = 8.0
+# 12-29 30 looks a second (user: "tầm 30l/s ngon á"): the cut model on detectd, ~17 ms a look.
+search_hz = 30.0
+"track_hz" = 30.0
+# 12-29 the target smoothed with a 0.12 s time constant, as calm at 30 looks a second as at 8.
+smooth_s = 0.12
 # 12-29 looks projected with the pose of when the picture was taken: inference (took_ms) + this.
 frame_delay_ms = 50.0
 # 12-29 person model only (user: "bỏ model nhận diện vịt đi"): no duck detector each look, ~70 -> ~40 ms.

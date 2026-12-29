@@ -51,7 +51,9 @@ struct Output {
 const QUERY_IN_OUT_NUM: c_int = 0;
 const QUERY_INPUT_ATTR: c_int = 1;
 const QUERY_OUTPUT_ATTR: c_int = 2;
+const TENSOR_INT8: c_int = 2;
 const TENSOR_UINT8: c_int = 3;
+const QNT_AFFINE: c_int = 2;
 const TENSOR_NCHW: c_int = 0;
 const TENSOR_NHWC: c_int = 1;
 
@@ -63,7 +65,7 @@ type RunFn = unsafe extern "C" fn(Context, *mut c_void) -> c_int;
 type OutputsGetFn = unsafe extern "C" fn(Context, u32, *mut Output, *mut c_void) -> c_int;
 type OutputsReleaseFn = unsafe extern "C" fn(Context, u32, *mut Output) -> c_int;
 
-/// One loaded model with one input (`side`×`side` RGB) and one output.
+/// One loaded model with one input (`side`×`side` RGB) and any number of outputs.
 pub struct Model {
     ctx: Context,
     destroy: DestroyFn,
@@ -74,8 +76,11 @@ pub struct Model {
     outputs_release: OutputsReleaseFn,
     /// The input's side, pixels.
     pub side: usize,
-    /// The output's shape after the batch: `[channels, anchors]`.
-    pub out_shape: [usize; 2],
+    /// Each output's shape after the batch, as the runtime reports it (NCHW for a feature map).
+    pub out_shapes: Vec<Vec<usize>>,
+    /// Each output's affine INT8 quantisation `(zero point, scale)`, or `None` for one that is
+    /// not affine INT8 — those are read as floats.
+    pub out_quant: Vec<Option<(i32, f32)>>,
     _lib: libloading::Library,
 }
 
@@ -109,19 +114,21 @@ impl Model {
         let mut io = [0u32; 2];
         // SAFETY: rknn_input_output_num is two u32s.
         let rc = unsafe { query(ctx, QUERY_IN_OUT_NUM, io.as_mut_ptr().cast(), 8) };
-        if rc != 0 || io != [1, 1] {
+        if rc != 0 || io[0] != 1 || io[1] == 0 {
             // SAFETY: ctx came from rknn_init.
             unsafe { destroy(ctx) };
-            return Err(format!("{}: {} inputs and {} outputs, one of each wanted (rc {rc})", path.display(), io[0], io[1]));
+            return Err(format!("{}: {} inputs and {} outputs, one input wanted (rc {rc})", path.display(), io[0], io[1]));
         }
-        let attr = |cmd: c_int| -> Result<TensorAttr, String> {
+        let attr = |cmd: c_int, index: u32| -> Result<TensorAttr, String> {
             // SAFETY: an all-zero rknn_tensor_attr is a valid query argument.
             let mut a: TensorAttr = unsafe { std::mem::zeroed() };
+            a.index = index;
             // SAFETY: the size is the struct's own.
             let rc = unsafe { query(ctx, cmd, (&mut a as *mut TensorAttr).cast(), size_of::<TensorAttr>() as u32) };
             if rc != 0 { Err(format!("rknn_query {cmd}: {rc}")) } else { Ok(a) }
         };
-        let (input, output) = match (attr(QUERY_INPUT_ATTR), attr(QUERY_OUTPUT_ATTR)) {
+        let outputs: Result<Vec<TensorAttr>, String> = (0..io[1]).map(|i| attr(QUERY_OUTPUT_ATTR, i)).collect();
+        let (input, outputs) = match (attr(QUERY_INPUT_ATTR, 0), outputs) {
             (Ok(i), Ok(o)) => (i, o),
             (Err(e), _) | (_, Err(e)) => {
                 // SAFETY: ctx came from rknn_init.
@@ -130,19 +137,40 @@ impl Model {
             }
         };
         let side = if input.fmt == TENSOR_NCHW { input.dims[2] } else { input.dims[1] } as usize;
-        let out_shape = [output.dims[1] as usize, output.dims[2] as usize];
+        let out_shapes: Vec<Vec<usize>> =
+            outputs.iter().map(|o| o.dims[1..o.n_dims as usize].iter().map(|&d| d as usize).collect()).collect();
+        let out_quant: Vec<Option<(i32, f32)>> = outputs
+            .iter()
+            .map(|o| (o.kind == TENSOR_INT8 && o.qnt_type == QNT_AFFINE).then_some((o.zp, o.scale)))
+            .collect();
         tracing::info!(
             model = %path.display(),
             input = ?&input.dims[..input.n_dims as usize],
             input_fmt = input.fmt,
-            output = ?&output.dims[..output.n_dims as usize],
+            outputs = ?out_shapes,
             "model loaded on the NPU"
         );
-        Ok(Self { ctx, destroy, query, inputs_set, run, outputs_get, outputs_release, side, out_shape, _lib: lib })
+        Ok(Self { ctx, destroy, query, inputs_set, run, outputs_get, outputs_release, side, out_shapes, out_quant, _lib: lib })
     }
 
-    /// One inference: `rgb` is `side`×`side`×3, NHWC. The output as floats, channel-major.
-    pub fn infer(&mut self, rgb: &mut [u8]) -> Result<Vec<f32>, String> {
+    /// One inference: `rgb` is `side`×`side`×3, NHWC. Every output as floats, NCHW.
+    pub fn infer(&mut self, rgb: &mut [u8]) -> Result<Vec<Vec<f32>>, String> {
+        self.infer_as(rgb, true, |b, n| {
+            // SAFETY: want_float makes each buffer `n` bytes of f32.
+            unsafe { std::slice::from_raw_parts(b as *const f32, n / 4) }.to_vec()
+        })
+    }
+
+    /// One inference with every output as the model's own INT8, NCHW: no conversion in the
+    /// runtime. For models whose outputs are all affine INT8 ([`Model::out_quant`]).
+    pub fn infer_int8(&mut self, rgb: &mut [u8]) -> Result<Vec<Vec<i8>>, String> {
+        self.infer_as(rgb, false, |b, n| {
+            // SAFETY: without want_float each buffer is `n` bytes of the output's own type, int8.
+            unsafe { std::slice::from_raw_parts(b as *const i8, n) }.to_vec()
+        })
+    }
+
+    fn infer_as<T>(&mut self, rgb: &mut [u8], want_float: bool, copy: impl Fn(*mut c_void, usize) -> Vec<T>) -> Result<Vec<Vec<T>>, String> {
         let t0 = std::time::Instant::now();
         let mut input = Input {
             index: 0,
@@ -164,16 +192,18 @@ impl Model {
             return Err(format!("rknn_run: {rc}"));
         }
         let t2 = std::time::Instant::now();
-        let mut out = Output { want_float: 1, is_prealloc: 0, index: 0, buf: std::ptr::null_mut(), size: 0 };
-        // SAFETY: as above; the runtime owns `out.buf` until released.
-        let rc = unsafe { (self.outputs_get)(self.ctx, 1, &mut out, std::ptr::null_mut()) };
-        if rc != 0 || out.buf.is_null() {
+        let n = self.out_shapes.len();
+        let mut outs: Vec<Output> = (0..n)
+            .map(|i| Output { want_float: want_float as u8, is_prealloc: 0, index: i as u32, buf: std::ptr::null_mut(), size: 0 })
+            .collect();
+        // SAFETY: as above; the runtime owns each `buf` until released.
+        let rc = unsafe { (self.outputs_get)(self.ctx, n as u32, outs.as_mut_ptr(), std::ptr::null_mut()) };
+        if rc != 0 || outs.iter().any(|o| o.buf.is_null()) {
             return Err(format!("rknn_outputs_get: {rc}"));
         }
-        // SAFETY: want_float makes it `size` bytes of f32.
-        let floats = unsafe { std::slice::from_raw_parts(out.buf as *const f32, out.size as usize / 4) }.to_vec();
-        // SAFETY: released once, after the copy.
-        unsafe { (self.outputs_release)(self.ctx, 1, &mut out) };
+        let floats = outs.iter().map(|o| copy(o.buf, o.size as usize)).collect();
+        // SAFETY: released once, after the copies.
+        unsafe { (self.outputs_release)(self.ctx, n as u32, outs.as_mut_ptr()) };
         let t3 = std::time::Instant::now();
         tracing::debug!(set_ms = (t1 - t0).as_secs_f64() * 1e3, run_ms = (t2 - t1).as_secs_f64() * 1e3, get_ms = (t3 - t2).as_secs_f64() * 1e3, "infer");
         Ok(floats)

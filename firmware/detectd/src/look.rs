@@ -114,7 +114,7 @@ pub fn decode(out: &[f32], n: usize, side: usize, threshold: f32, iou: f64, max:
     } else {
         1.0
     };
-    let mut dets: Vec<Det> = (0..n)
+    let dets: Vec<Det> = (0..n)
         .filter(|&i| out[4 * n + i] >= threshold)
         .map(|i| {
             let (cx, cy) = (out[i] as f64 * unit, out[n + i] as f64 * unit);
@@ -125,6 +125,110 @@ pub fn decode(out: &[f32], n: usize, side: usize, threshold: f32, iou: f64, max:
             }
         })
         .collect();
+    nms(dets, iou, max)
+}
+
+/// How a model's outputs read.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Head {
+    /// YOLO's whole head in the model: one `[5, anchors]` output (Pollen's export).
+    Whole { anchors: usize },
+    /// The head cut before its DFL: per scale, the box branch's `[64, h, w]` (4 sides × 16 bins)
+    /// and the class branch's `[1, h, w]` logits — every layer of it on the NPU, and the
+    /// decoding here, for the few cells that pass.
+    Cut { scales: Vec<Scale> },
+}
+
+/// One scale of a cut head: which outputs, and the grid.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Scale {
+    pub boxes: usize,
+    pub class: usize,
+    pub h: usize,
+    pub w: usize,
+}
+
+/// DFL bins per side.
+pub const BINS: usize = 16;
+
+impl Head {
+    pub fn from_shapes(shapes: &[Vec<usize>]) -> Result<Self, String> {
+        if let [s] = shapes
+            && s.len() == 2
+            && s[0] == 5
+        {
+            return Ok(Head::Whole { anchors: s[1] });
+        }
+        let grid = |i: usize| (shapes[i].len() == 3).then(|| (shapes[i][0], shapes[i][1], shapes[i][2]));
+        let mut scales = Vec::new();
+        for i in 0..shapes.len() {
+            let Some((c, h, w)) = grid(i) else { continue };
+            if c != 4 * BINS {
+                continue;
+            }
+            let class = (0..shapes.len())
+                .find(|&j| grid(j) == Some((1, h, w)))
+                .ok_or_else(|| format!("no class output for the {h}x{w} box output"))?;
+            scales.push(Scale { boxes: i, class, h, w });
+        }
+        if scales.is_empty() || scales.len() * 2 != shapes.len() {
+            return Err(format!("outputs {shapes:?} are neither [5, anchors] nor box/class pairs"));
+        }
+        Ok(Head::Cut { scales })
+    }
+}
+
+/// A cut head's outputs into boxes, in input pixels: Ultralytics' DFL and `dist2bbox`, anchors at
+/// cell centres. The threshold is compared on the logit, so a cell that fails costs a compare.
+pub fn decode_cut(outs: &[Vec<f32>], scales: &[Scale], side: usize, threshold: f32, iou: f64, max: usize) -> Vec<Det> {
+    decode_cut_with(|o, i| outs[o][i], &outs.iter().map(Vec::len).collect::<Vec<_>>(), scales, side, threshold, iou, max)
+}
+
+/// [`decode_cut`] on the model's INT8 outputs, `(zero point, scale)` each: only the cells that
+/// pass are ever turned into floats.
+pub fn decode_cut_int8(outs: &[Vec<i8>], quant: &[(i32, f32)], scales: &[Scale], side: usize, threshold: f32, iou: f64, max: usize) -> Vec<Det> {
+    let at = |o: usize, i: usize| (outs[o][i] as i32 - quant[o].0) as f32 * quant[o].1;
+    decode_cut_with(at, &outs.iter().map(Vec::len).collect::<Vec<_>>(), scales, side, threshold, iou, max)
+}
+
+fn decode_cut_with(at: impl Fn(usize, usize) -> f32, lens: &[usize], scales: &[Scale], side: usize, threshold: f32, iou: f64, max: usize) -> Vec<Det> {
+    let p = (threshold as f64).clamp(1e-6, 1.0 - 1e-6);
+    let logit = (p / (1.0 - p)).ln() as f32;
+    let mut dets = Vec::new();
+    for sc in scales {
+        let cells = sc.h * sc.w;
+        if lens[sc.class] < cells || lens[sc.boxes] < 4 * BINS * cells {
+            continue;
+        }
+        let stride = side as f64 / sc.w as f64;
+        for cell in 0..cells {
+            let z = at(sc.class, cell);
+            if z < logit {
+                continue;
+            }
+            let mut d = [0.0f64; 4];
+            for (k, dk) in d.iter_mut().enumerate() {
+                let bin = |b: usize| at(sc.boxes, (k * BINS + b) * cells + cell) as f64;
+                let top = (0..BINS).map(bin).fold(f64::MIN, f64::max);
+                let (mut sum, mut acc) = (0.0, 0.0);
+                for b in 0..BINS {
+                    let e = (bin(b) - top).exp();
+                    sum += e;
+                    acc += e * b as f64;
+                }
+                *dk = acc / sum;
+            }
+            let (ax, ay) = ((cell % sc.w) as f64 + 0.5, (cell / sc.w) as f64 + 0.5);
+            dets.push(Det {
+                score: 1.0 / (1.0 + (-z).exp()),
+                b: [(ax - d[0]) * stride, (ay - d[1]) * stride, (ax + d[2]) * stride, (ay + d[3]) * stride],
+            });
+        }
+    }
+    nms(dets, iou, max)
+}
+
+fn nms(mut dets: Vec<Det>, iou: f64, max: usize) -> Vec<Det> {
     dets.sort_by(|a, b| b.score.total_cmp(&a.score));
     let mut kept: Vec<Det> = Vec::new();
     for d in dets {
@@ -252,6 +356,50 @@ mod tests {
         assert_eq!(d.len(), 1);
         assert_eq!(d[0].score, 0.9);
         assert_eq!(d[0].b, [80.0, 60.0, 120.0, 140.0]);
+    }
+
+    #[test]
+    fn a_cut_head_decodes_like_ultralytics() {
+        // One 2x2 scale on a 64-pixel input (stride 32). Cell 3 (x 1, y 1) is sure; its bins put
+        // all the weight on 1, 2, 0, 3 for left, top, right, bottom.
+        let shapes = vec![vec![64, 2, 2], vec![1, 2, 2]];
+        let head = Head::from_shapes(&shapes).unwrap();
+        let Head::Cut { scales } = &head else { panic!("{head:?}") };
+        let mut boxes = vec![-20.0f32; 64 * 4];
+        for (k, b) in [1usize, 2, 0, 3].into_iter().enumerate() {
+            boxes[(k * BINS + b) * 4 + 3] = 20.0;
+        }
+        let class = vec![-9.0, -9.0, -9.0, 3.0];
+        let d = decode_cut(&[boxes, class], scales, 64, 0.45, 0.45, 10);
+        assert_eq!(d.len(), 1);
+        assert!((d[0].score - 0.9526).abs() < 1e-3);
+        let want = [(1.5 - 1.0) * 32.0, (1.5 - 2.0) * 32.0, (1.5 + 0.0) * 32.0, (1.5 + 3.0) * 32.0];
+        for (g, w) in d[0].b.iter().zip(want) {
+            assert!((g - w).abs() < 1e-6, "{:?} vs {want:?}", d[0].b);
+        }
+    }
+
+    #[test]
+    fn int8_outputs_decode_like_their_floats() {
+        let shapes = vec![vec![64, 2, 2], vec![1, 2, 2]];
+        let Head::Cut { scales } = Head::from_shapes(&shapes).unwrap() else { panic!() };
+        let (zp, scale) = (-5, 0.25f32);
+        let boxes: Vec<i8> = (0..256).map(|i| ((i * 37) % 200) as i8).collect();
+        let class: Vec<i8> = vec![-100, 7, -100, 20];
+        let f = |q: &[i8]| q.iter().map(|&v| (v as i32 - zp) as f32 * scale).collect::<Vec<f32>>();
+        let a = decode_cut(&[f(&boxes), f(&class)], &scales, 64, 0.45, 0.45, 10);
+        let b = decode_cut_int8(&[boxes, class], &[(zp, scale), (zp, scale)], &scales, 64, 0.45, 0.45, 10);
+        assert_eq!(a, b);
+        assert!(!a.is_empty());
+    }
+
+    #[test]
+    fn heads_are_told_apart_by_their_shapes() {
+        assert_eq!(Head::from_shapes(&[vec![5, 2100]]).unwrap(), Head::Whole { anchors: 2100 });
+        let cut = Head::from_shapes(&[vec![64, 40, 40], vec![1, 40, 40], vec![64, 20, 20], vec![1, 20, 20], vec![64, 10, 10], vec![1, 10, 10]]).unwrap();
+        let Head::Cut { scales } = cut else { panic!() };
+        assert_eq!(scales.iter().map(|s| (s.boxes, s.class, s.w)).collect::<Vec<_>>(), [(0, 1, 40), (2, 3, 20), (4, 5, 10)]);
+        assert!(Head::from_shapes(&[vec![64, 40, 40]]).is_err());
     }
 
     #[test]

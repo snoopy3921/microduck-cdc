@@ -9,7 +9,10 @@ User=mediad
 Group=mediad
 SupplementaryGroups=video render robot
 RuntimeDirectory=detectd
-ExecStart=/opt/robot/microduck-cdc/detectd/current/detectd
+# The person model cut before its DFL (firmware/detectd/tools/cut_head.py, MMSE INT8 on frames from the
+# duck's camera): every layer on the NPU, ~17 ms a look against ~26 for the whole-head export. Not in the
+# repo (a build product of Pollen's AGPL model); detectd.sh install MODEL=... puts it here.
+ExecStart=/opt/robot/microduck-cdc/detectd/current/detectd --model /opt/robot/microduck-cdc/detectd/models/person-cut-mmse.rknn
 Restart=on-failure
 RestartSec=2
 

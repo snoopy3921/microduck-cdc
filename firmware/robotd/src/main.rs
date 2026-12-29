@@ -456,6 +456,9 @@ enum Command {
     DeploymentInfo,
     /// Validate a deployment ONNX with the same loader, without opening a bus or socket.
     ValidatePolicy { path: PathBuf },
+    /// Load a config file as startup would, range checks included, without opening a bus or
+    /// socket: what an installer asks before it puts the file where robotd will refuse it.
+    ValidateConfig { path: PathBuf },
     /// Print the running daemon's native bus report over its socket. Does not open a UART.
     BusStatus,
     /// Position, centre and calibrate joints through the running commissioning service.
@@ -1453,6 +1456,18 @@ async fn main() -> ExitCode {
             "official_version":env!("CARGO_PKG_VERSION"),"model_api":2})
         );
         return ExitCode::SUCCESS;
+    }
+    if let Some(Command::ValidateConfig { path }) = &args.command {
+        return match Params::load(path, true) {
+            Ok(_) => {
+                println!("{}", serde_json::json!({"config":"valid"}));
+                ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!("{error}");
+                ExitCode::FAILURE
+            }
+        };
     }
     if let Some(Command::ValidatePolicy { path }) = &args.command {
         return match duck_control::policy::validate_and_warm(path) {

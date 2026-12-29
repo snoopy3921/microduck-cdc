@@ -44,7 +44,7 @@ KEYS = {
     # whatever the file says, false while the leg is broken); Studio turns enabled off above FOLLOW_HOT_C.
     "follow.enabled": (ROBOT, (True, False), False, None),
     "follow.target": (ROBOT, ("person", "duck", "any"), "any", None),
-    "follow.track_hz": (ROBOT, (1.0, 2.0, 4.0, 8.0), 8.0, None),
+    "follow.track_hz": (ROBOT, (1.0, 2.0, 4.0, 8.0, 15.0, 30.0), 8.0, None),
 }
 THERMAL = ROOT + "/sys/class/thermal"
 # on/off switches for the sensor daemons: started and enabled, or stopped and disabled (so it stays as set after a reboot)

@@ -1703,6 +1703,10 @@ pub struct FollowParams {
     /// 10-20 degrees in 100 ms, and the arrival pose threw every sighting off by that much.
     /// Unused when the answer carries its own `age_ms` (`detectd` does).
     pub frame_delay_ms: f64,
+    /// Time constant the target's floor position is smoothed with, seconds; 0 takes every look
+    /// as it is. A time, not a per-look weight, so the head is as calm at 30 looks a second as
+    /// at 8: each look moves the target `1 - exp(-dt / smooth_s)` of the way.
+    pub smooth_s: f64,
     /// Distance kept from a duck, metres, trunk to its foot.
     pub duck_stop_m: f64,
     /// Distance kept from a person, metres, trunk to their feet.
@@ -1739,6 +1743,7 @@ impl Default for FollowParams {
             memory_ms: 1500,
             gate_m: 0.5,
             frame_delay_ms: 50.0,
+            smooth_s: 0.12,
             duck_stop_m: 0.20,
             person_stop_m: 0.30,
             max_range_m: 3.0,
@@ -1777,11 +1782,12 @@ impl FollowParams {
 
     fn check(&self) -> Option<(&'static str, &'static str)> {
         let positive = |v: f64| v.is_finite() && v > 0.0;
-        if !positive(self.search_hz) || self.search_hz > 15.0 {
-            return Some(("search_hz", "must be above 0 and at most 15"));
+        // 30: the camera's own rate, which detectd's ~17 ms look keeps up with.
+        if !positive(self.search_hz) || self.search_hz > 30.0 {
+            return Some(("search_hz", "must be above 0 and at most 30"));
         }
-        if !positive(self.track_hz) || self.track_hz > 15.0 {
-            return Some(("track_hz", "must be above 0 and at most 15"));
+        if !positive(self.track_hz) || self.track_hz > 30.0 {
+            return Some(("track_hz", "must be above 0 and at most 30"));
         }
         for (key, v) in [
             ("gate_m", self.gate_m),
@@ -1799,6 +1805,9 @@ impl FollowParams {
         }
         if !self.frame_delay_ms.is_finite() || !(0.0..=300.0).contains(&self.frame_delay_ms) {
             return Some(("frame_delay_ms", "must be between 0 and 300"));
+        }
+        if !self.smooth_s.is_finite() || !(0.0..=2.0).contains(&self.smooth_s) {
+            return Some(("smooth_s", "must be between 0 and 2"));
         }
         if !(0.0..=1.0).contains(&self.duck_veto) {
             return Some(("duck_veto", "must be between 0 and 1"));

@@ -9,7 +9,7 @@ const isOn = (v) => typeof v === 'boolean';
 const RESTART = 'Đang khởi động lại robotd, vài giây…';
 const VIDEO = 'Đang khởi động lại camera, vài giây…';
 const TARGET = [['person', 'Người'], ['duck', 'Vịt'], ['any', 'Cả hai']];
-const RATE = [[1, '1/s'], [2, '2/s'], [4, '4/s'], [8, '8/s']];
+const RATE = [[1, '1/s'], [2, '2/s'], [4, '4/s'], [8, '8/s'], [15, '15/s'], [30, '30/s']];
 const HOT_C = 95;                // Studio tự tắt Follow từ mức này (studio/cdc_config.py FOLLOW_HOT_C)
 
 function Row({ label, note, busy, error, children }) {
