@@ -7,6 +7,7 @@ Runs on the robot with only the standard library; the lines go to stdout:
 Fields as in the 2026-12-18 recordings (training worktree _local/robot-recordings-20261218):
 t, policy, fallen, limp, gain, g (projected gravity), gyro, q, tgt, v. Joint order (15):
 Lyaw Lroll LhipP Lknee Lank neck_pitch head_pitch head_yaw head_roll mouth Ryaw Rroll RhipP Rknee Rank.
+follow: robotd's follower block while following is on (target_m, velocity_mps, off_centre_deg, tof_m, twist...).
 Also volts (battery) every second, as {"t": ..., "volts": ...}.
 It sends nothing that moves the duck.
 """
@@ -46,6 +47,7 @@ def main():
             "gyro": imu.get("gyro"), "q": p.get("joints"), "tgt": p.get("targets"),
             "v": p.get("velocities"),
             "move": (p.get("move") or {}).get("applied"), "head": p.get("head"),
+            "follow": p.get("follow"),
         }) + "\n")
         if time.monotonic() > next_volts:
             next_volts = time.monotonic() + 1.0
