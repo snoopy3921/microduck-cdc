@@ -4,7 +4,7 @@
 # docs/design/architecture.md §1. `robotd`, `btd` and `mediad` are all siblings now.
 [workspace]
 resolver = "3"
-members = ["configd", "detectd", "duck-control", "duck-ipc-proto", "duck-web", "kinematics", "odometry", "pad-imu", "pet-detect", "robotctl", "robotd", "robotd-params", "sounds", "test-support", "updater", "uyvy"]
+members = ["configd", "detectd", "duck-control", "duck-ipc-proto", "duck-web", "kinematics", "mediad", "odometry", "pad-imu", "pet-detect", "robotctl", "robotd", "robotd-params", "sounds", "test-support", "updater", "uyvy"]
 
 # What a plain `cargo build` makes: the three programs that run on the duck.
 default-members = ["configd", "robotctl", "robotd"]

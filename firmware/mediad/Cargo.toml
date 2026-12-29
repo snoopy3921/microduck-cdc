@@ -1,0 +1,12 @@
+[package]
+name = "mediad"
+version.workspace = true
+edition.workspace = true
+description = "The camera over WebRTC with the sensor's whole field of view: imx219_cdc's binned mode, the ISP's main path to the hardware H.264 encoder and webrtcsink, and the exposure loop"
+
+[dependencies]
+clap = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+tracing.workspace = true
+tracing-subscriber = { workspace = true, features = ["env-filter"] }
+libc = "0.2"

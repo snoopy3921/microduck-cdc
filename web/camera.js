@@ -1,7 +1,7 @@
 // Camera của vịt qua WebRTC. Báo hiệu đi qua /media-ws của duck-web (chuyển tiếp tới máy chủ báo hiệu của mediad
 // trên vịt), còn hình thì đi thẳng từ vịt tới trình duyệt, do bộ mã hoá phần cứng của mediad nén.
 // Giao thức báo hiệu của mediad (webrtcsink): welcome → list → startSession → peer (offer/answer, ice) → endSession.
-// Qua kênh dữ liệu: hỏi media.video (kích thước, góc xoay), nhận media.detections (khung nhận diện của mediad).
+// Kích thước và góc xoay: trong meta của producer (mediad của mình), hoặc hỏi media.video qua kênh dữ liệu (mediad gốc).
 // Khung người của detectd thì duck-web gửi theo chính socket báo hiệu: { type: 'microduck.detections', ... }.
 //
 // startCamera(video, onUpdate) → hàm dừng. onUpdate nhận { state, error?, fps?, width?, height?, metadata?, detections? }.
@@ -119,6 +119,9 @@ export function startCamera(video, onUpdate) {
         // mediad's own camera; a remote or bridged producer can be listed too
         const producer = (m.producers || []).find((p) => p?.meta && (!p.meta.kind || p.meta.kind === 'microduck')) || (m.producers || [])[0];
         if (!producer) { fail('Camera chưa sẵn sàng.'); return; }
+        // our mediad says how the picture is turned in its meta; Pollen's answered media.video on the data channel
+        const pm = producer.meta || {};
+        if (pm.width > 0 && pm.height > 0 && [0, 90, 180, 270].includes(pm.rotate ?? 0)) update({ metadata: { width: pm.width, height: pm.height, rotate: pm.rotate ?? 0 } });
         send({ type: 'startSession', peerId: producer.id });
       } else if (m.type === 'sessionStarted') { sessionId = m.sessionId; startPeer(); }
       else if (m.type === 'peer' && m.sessionId === sessionId && pc) await onPeer(m);

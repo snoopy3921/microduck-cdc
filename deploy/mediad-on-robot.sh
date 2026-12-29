@@ -1,0 +1,58 @@
+#!/bin/bash
+# The duck's half of deploy/mediad.sh, run as root there. Usage: mediad-on-robot.sh install STAGE | stock
+#   install: STAGE holds mediad and intrinsics.toml. Puts mediad in a new release, runs it in place of Pollen's
+#            (a mediad.service drop-in), writes the whole picture's intrinsics into /etc/robot/robotd.toml for
+#            detectd, and restarts detectd. A mediad whose picture does not arrive within 25 s is replaced by
+#            the release before it, or by Pollen's.
+#   stock:   back to Pollen's mediad (its 1080p crop), the intrinsics taken out again.
+set -euo pipefail
+BASE=/opt/robot/microduck-cdc/mediad
+DROP=/etc/systemd/system/mediad.service.d/zzzzzzzzzz-mediad-cdc.conf
+CONF=/etc/robot/robotd.toml
+BEGIN='# >>> microduck-cdc mediad intrinsics'
+END='# <<< microduck-cdc mediad intrinsics'
+ROTATE=${ROTATE:-90}
+
+strip_intrinsics() { sed -i "/^$BEGIN\$/,/^$END\$/d" "$CONF"; }
+
+streaming() {
+  for _ in $(seq 1 50); do
+    grep -q '"active":true' /run/mediad/capture.json 2>/dev/null && return 0
+    sleep 0.5
+  done
+  return 1
+}
+
+stock() {
+  rm -f "$DROP"; strip_intrinsics; systemctl daemon-reload
+  systemctl stop mediad detectd
+  # Pollen's mediad pins the sensor to 1080p itself; the capture nodes' crops are put back to match.
+  for v in /dev/video0 /dev/video1; do v4l2-ctl -d "$v" --set-selection target=crop,left=0,top=0,width=1920,height=1080 >/dev/null 2>&1 || true; done
+  systemctl start mediad; sleep 3; systemctl start detectd
+}
+
+case "${1:-}" in
+install)
+  STAGE=${2:?stage}
+  REL=$BASE/$(date +%Y%m%d-%H%M%S); mkdir -p "$REL"
+  install -o root -g root -m 755 "$STAGE/mediad" "$REL/mediad"
+  OLD=$(readlink -f "$BASE/current" || true)
+  ln -sfn "$REL" "$BASE/current"
+  cp -n "$CONF" "$CONF.before-mediad-cdc"
+  strip_intrinsics; cat "$STAGE/intrinsics.toml" >> "$CONF"
+  mkdir -p "$(dirname "$DROP")"
+  printf '[Service]\nExecStart=\nExecStart=%s/current/mediad --rotate %s\nCacheDirectory=mediad\n' "$BASE" "$ROTATE" > "$DROP"
+  chmod 644 "$DROP"; systemctl daemon-reload; systemctl restart mediad
+  if streaming; then
+    systemctl restart detectd; echo "installed: $REL"; cat /run/mediad/capture.json; echo
+  else
+    echo "the new mediad sends no picture, going back" >&2; journalctl -u mediad -n 25 --no-pager >&2
+    if [ -n "$OLD" ] && [ -d "$OLD" ] && [ "$OLD" != "$REL" ]; then
+      ln -sfn "$OLD" "$BASE/current"; systemctl restart mediad; streaming && systemctl restart detectd
+    else stock; fi
+    exit 1
+  fi
+  rm -rf "$STAGE";;
+stock) stock; echo "Pollen's mediad again";;
+*) echo "usage: mediad-on-robot.sh install STAGE | stock" >&2; exit 1;;
+esac

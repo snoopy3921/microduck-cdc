@@ -42,11 +42,13 @@ struct Cli {
     /// The ISP's self path.
     #[arg(long, default_value = "/dev/video1")]
     device: PathBuf,
-    /// The picture asked of the ISP, sensor way up: the model's side by its 16:9 share.
+    /// The picture asked of the ISP, sensor way up: the model's side wide.
     #[arg(long, default_value_t = 320)]
     width: u32,
-    #[arg(long, default_value_t = 180)]
-    height: u32,
+    /// Its height; by default the camera intrinsics' shape (they record the delivered frame), so 240
+    /// for our mediad's whole 4:3 picture and 180 for Pollen's 16:9 crop.
+    #[arg(long)]
+    height: Option<u32>,
     /// Run this many looks at 4 Hz, print each answer, and exit: no socket.
     #[arg(long)]
     probe: Option<u32>,
@@ -105,6 +107,11 @@ fn setup(cli: &Cli) -> Result<Setup, String> {
     Ok(Setup { model, head, threshold, intr })
 }
 
+/// The self path's height for `--width`: `--height`, or the intrinsics' shape, even.
+fn picture_height(cli: &Cli, intr: &CameraIntrinsics) -> u32 {
+    cli.height.unwrap_or_else(|| ((cli.width as f64 * intr.height as f64 / intr.width as f64 / 2.0).round() as u32 * 2).max(2))
+}
+
 /// A camera with its exposure loop.
 struct Camera {
     cap: v4l2::Capture,
@@ -117,8 +124,8 @@ struct Camera {
 }
 
 impl Camera {
-    fn open(cli: &Cli, side: usize) -> Result<Self, String> {
-        let cap = v4l2::Capture::start(&cli.device, cli.width, cli.height, 4).map_err(|e| format!("{}: {e}", cli.device.display()))?;
+    fn open(cli: &Cli, side: usize, intr: &CameraIntrinsics) -> Result<Self, String> {
+        let cap = v4l2::Capture::start(&cli.device, cli.width, picture_height(cli, intr), 4).map_err(|e| format!("{}: {e}", cli.device.display()))?;
         let controls = v4l2::find_subdev("imx219").and_then(|p| v4l2::Controls::open(&p).ok());
         let setting = controls.as_ref().and_then(|c| {
             Some((c.get(exposure::EXPOSURE).ok()?, c.get(exposure::ANALOGUE_GAIN).ok()?, c.get(exposure::DIGITAL_GAIN).ok()?))
@@ -330,7 +337,7 @@ fn looker(cli: &Cli, mut s: Setup, shared: Shared) {
                 subs = wake.wait(subs).unwrap();
             }
         }
-        let mut cam = match Camera::open(cli, s.model.side) {
+        let mut cam = match Camera::open(cli, s.model.side, &s.intr) {
             Ok(c) => c,
             Err(e) => {
                 tracing::warn!(error = %e, "camera will not start");
@@ -430,7 +437,7 @@ fn broadcast(shared: &Shared, answer: impl Fn(&proto::DetectParams) -> proto::Ob
 }
 
 fn probe(cli: &Cli, mut s: Setup, looks: u32) -> Result<(), String> {
-    let mut cam = Camera::open(cli, s.model.side)?;
+    let mut cam = Camera::open(cli, s.model.side, &s.intr)?;
     let mut frame = v4l2::Frame { data: Vec::new(), at_ns: 0, sequence: 0 };
     let mut input = Vec::new();
     for i in 0..looks {
@@ -509,4 +516,18 @@ fn main() {
     let s2 = shared.clone();
     std::thread::spawn(move || serve(listener, s2));
     looker(&cli, s, shared);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_self_path_takes_the_intrinsics_shape_unless_told() {
+        let full = CameraIntrinsics { width: 960, height: 720, ..CameraIntrinsics::alpha() };
+        let cli = Cli::parse_from(["detectd"]);
+        assert_eq!(picture_height(&cli, &full), 240);
+        assert_eq!(picture_height(&cli, &CameraIntrinsics::alpha()), 180);
+        assert_eq!(picture_height(&Cli::parse_from(["detectd", "--height", "200"]), &full), 200);
+    }
 }

@@ -407,3 +407,18 @@ duck_veto = 0.0
 # 12-29 our detector on the ISP self path (firmware/detectd, deploy/detectd.sh): small frames from the ISP, the person
 # model on the NPU, each answer with its picture's age. mediad's is "/run/mediad/media.sock".
 socket = "/run/detectd/detect.sock"
+
+# 2026-12-29: our mediad (deploy/mediad.sh) streams the sensor's whole field of view, 2x2 binned 1640x1232
+# scaled to 960x720, so Follow and detectd see through these. Provisional: the alpha calibration (made on the
+# 1080p centre crop at 1280x720) carried to the whole picture — same lens, so the same distortion, focal
+# length x1.5/3.417 and the crop's offset (680, 692) added. Checked against a pair of frames (the crop sits
+# where predicted, scale 0.4424 vs 0.4412). Its distortion was fitted on the middle only: redo with a
+# checkerboard over the whole picture. Remove this table if going back to Pollen's mediad (mediad.sh stock).
+[media.intrinsics]
+width = 960
+height = 720
+fx = 466.158
+fy = 465.572
+cx = 460.670
+cy = 409.843
+distortion = [-0.34695388691888, 0.14615866153945595, -0.0007449157712424215, -0.0022167170528743837, -0.016437266141048814]
