@@ -1,0 +1,15 @@
+[package]
+name = "detectd"
+version.workspace = true
+edition.workspace = true
+description = "The person detector on the ISP's self path: small frames straight from the ISP, the model on the NPU, media.detect as mediad answers it"
+
+[dependencies]
+duck-ipc-proto = { path = "../duck-ipc-proto" }
+robotd-params = { path = "../robotd-params" }
+clap = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+tracing.workspace = true
+tracing-subscriber = { workspace = true, features = ["env-filter"] }
+libc = "0.2"
+libloading = "0.8"

@@ -788,6 +788,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "detectd"
+version = "0.23.2"
+dependencies = [
+ "clap",
+ "duck-ipc-proto",
+ "libc",
+ "libloading 0.8.9",
+ "robotd-params",
+ "serde_json",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "digest"
 version = "0.10.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"

@@ -3833,6 +3833,11 @@ pub struct ObjectsSeen {
     pub hz: f64,
     /// Inference for this look, every detector together, milliseconds.
     pub took_ms: f64,
+    /// How old the picture was when this was sent, milliseconds, from the driver's own stamp —
+    /// what a follower projects the look with the head pose of. `mediad` does not say; `detectd`
+    /// does, and a reader without it estimates from `took_ms`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub age_ms: Option<f64>,
 }
 
 /// What the follower sees and does, in [`RobotState::follow`]. (v71)

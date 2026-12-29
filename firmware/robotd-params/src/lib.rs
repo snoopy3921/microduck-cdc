@@ -1701,6 +1701,7 @@ pub struct FollowParams {
     /// reports (`took_ms`): exposure, the ISP and the frame queue, milliseconds. A look is projected
     /// with the head and trunk pose of that moment, not of its arrival; walking, the head swings
     /// 10-20 degrees in 100 ms, and the arrival pose threw every sighting off by that much.
+    /// Unused when the answer carries its own `age_ms` (`detectd` does).
     pub frame_delay_ms: f64,
     /// Distance kept from a duck, metres, trunk to its foot.
     pub duck_stop_m: f64,

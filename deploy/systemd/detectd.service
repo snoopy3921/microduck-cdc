@@ -1,0 +1,17 @@
+# Our person detector on the ISP's self path (firmware/detectd): robotd's follower subscribes to
+# /run/detectd/detect.sock in place of mediad's media.detect. The camera runs only while subscribed.
+[Unit]
+Description=Microduck person detector (ISP self path, NPU)
+After=rkaiq_3A.service
+
+[Service]
+User=mediad
+Group=mediad
+SupplementaryGroups=video render robot
+RuntimeDirectory=detectd
+ExecStart=/opt/robot/microduck-cdc/detectd/current/detectd
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

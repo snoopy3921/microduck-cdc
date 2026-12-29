@@ -224,7 +224,11 @@ impl Follow {
         {
             self.projected = s.seq;
             // The picture is older than its answer: inference plus the camera's own delay.
-            let age = (s.seen.took_ms.max(0.0) + params.frame_delay_ms).min(500.0);
+            let age = match s.seen.age_ms {
+                Some(age) => age.max(0.0),
+                None => s.seen.took_ms.max(0.0) + params.frame_delay_ms,
+            }
+            .min(500.0);
             let taken = s
                 .at
                 .checked_sub(Duration::from_secs_f64(age / 1000.0))

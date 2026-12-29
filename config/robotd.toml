@@ -394,3 +394,6 @@ search_hz = 8.0
 frame_delay_ms = 50.0
 # 12-29 person model only (user: "bỏ model nhận diện vịt đi"): no duck detector each look, ~70 -> ~40 ms.
 duck_veto = 0.0
+# 12-29 our detector on the ISP self path (firmware/detectd, deploy/detectd.sh): small frames from the ISP, the person
+# model on the NPU, each answer with its picture's age. mediad's is "/run/mediad/media.sock".
+socket = "/run/detectd/detect.sock"
