@@ -36,11 +36,13 @@ pub const FOV_DEG: f64 = 45.0;
 /// How the sensor sits in the head: its wire grid turned this many quarter turns
 /// counter-clockwise is the scene the way the camera's upright picture shows it.
 ///
-/// 2026-12-29, measured on duck-cb6b: an object low and right in the picture read
-/// near in the grid's rows 4-7, columns 0-3, and the user saw the web's grid right
-/// only turned a quarter counter-clockwise ("tof trên web nên xoay 90 độ ngược
-/// chiều kim đồng hồ nữa ms đúng").
-pub const MOUNT_QUARTER_TURNS_CCW: usize = 1;
+/// 2026-12-29, set by the user looking at the web's grid against the picture on
+/// duck-cb6b: a quarter counter-clockwise ("tof trên web nên xoay 90 độ ngược chiều
+/// kim đồng hồ nữa ms đúng"), then another ("xoay thêm 90 độ ngc chiều kim phát nữa
+/// mới đúng") — the sensor sits upside down to the camera. (A near cluster at
+/// 7-9 cm that stays put whatever is in front is the head's own shell in its view,
+/// not a scene cue.)
+pub const MOUNT_QUARTER_TURNS_CCW: usize = 2;
 
 /// Where wire zone `i` sits in the upright view: `(row, col)`, row 0 the top,
 /// column 0 the left — the robot's left, as the camera's picture has it.
@@ -278,7 +280,7 @@ mod tests {
     }
 
     /// The mount turns the wire grid; every upright cell has exactly one zone,
-    /// and the turn is the measured one: wire row 7, column 0 is low right.
+    /// and the turn is the user's: upside down.
     #[test]
     fn the_mount_turn_is_a_permutation() {
         let mut seen = [false; N_ZONES];
@@ -287,9 +289,9 @@ mod tests {
             assert!(!seen[r * COLS + c]);
             seen[r * COLS + c] = true;
         }
-        assert_eq!(upright_cell(7 * COLS), (7, 7));
-        assert_eq!(upright_cell(7), (0, 0), "wire top right is upright top left");
-        assert_eq!(upright_cell(0), (7, 0), "wire top left is upright bottom left");
+        assert_eq!(upright_cell(7 * COLS), (0, 7), "wire bottom left is upright top right");
+        assert_eq!(upright_cell(7), (7, 0), "wire top right is upright bottom left");
+        assert_eq!(upright_cell(0), (7, 7), "wire top left is upright bottom right");
     }
 
     fn one_return(zone: usize, r: f64) -> [Option<f64>; N_ZONES] {

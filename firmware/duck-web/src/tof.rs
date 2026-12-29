@@ -91,10 +91,11 @@ mod tests {
     #[test]
     fn an_8x8_frame_goes_out_upright() {
         let mut d = vec![1000; 64];
-        d[7 * 8] = 70; // wire row 7, column 0: low right in the picture
+        d[0] = 70; // the wire's first zone: low right in the picture, the sensor sitting upside down
         let f = json!({"rows": 8, "cols": 8, "seq": 1, "distance_mm": d, "status": vec![5; 64]});
         let p = page_frame(&f);
-        assert_eq!(p["zones"][63]["mm"], 70);
+        let (r, c) = kinematics::tof::upright_cell(0);
+        assert_eq!(p["zones"][r * 8 + c]["mm"], 70);
         assert_eq!(p["nearest_mm"], 70);
     }
 
