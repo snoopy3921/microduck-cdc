@@ -10,6 +10,7 @@ const RESTART = 'Đang khởi động lại robotd, vài giây…';
 const VIDEO = 'Đang khởi động lại camera, vài giây…';
 const TARGET = [['person', 'Người'], ['duck', 'Vịt'], ['any', 'Cả hai']];
 const RATE = [[1, '1/s'], [2, '2/s'], [4, '4/s'], [8, '8/s'], [15, '15/s'], [30, '30/s']];
+const WIFI = [['client', 'Vào Wi-Fi'], ['hotspot', 'Phát hotspot']];
 const HOT_C = 95;                // Studio tự tắt Follow từ mức này (studio/cdc_config.py FOLLOW_HOT_C)
 
 function Row({ label, note, busy, error, children }) {
@@ -39,8 +40,21 @@ function followNote(values, camera) {
   return `${temp}Khung nhận diện hiện trên hình ở Tổng quan. Chip tới ${HOT_C} °C thì tự tắt.`;
 }
 
+// Đổi mạng là mất trang này: phải nói trước cách vào lại
+const hotspotHow = (w) => `Vào Wi-Fi ${w.hotspot.ssid}, mật khẩu ${w.hotspot.psk}, rồi mở http://${w.hotspot.ip}:${location.port || 80}`;
+function wifiNote(w, going) {
+  if (going === 'hotspot') return `Vịt đang đổi, khoảng 10 giây. ${hotspotHow(w)}`;
+  if (going === 'client') return 'Vịt đang đổi, tối đa một phút. Cho máy này về lại Wi-Fi rồi mở trang như thường. Không vào được thì vịt tự mở lại hotspot.';
+  const says = w.says ? `${w.says} ` : '';
+  if (w.mode === 'hotspot') return `${says}Đang phát hotspot 5 GHz, không có internet. ${hotspotHow(w)}`;
+  if (w.mode === 'fallback') return `${says}Không thấy Wi-Fi quen nên vịt tự mở hotspot tạm. Đi demo thì bấm Phát hotspot để nó không tự tắt.`;
+  if (w.mode === 'client') return `${says}Đang ở ${w.name}, địa chỉ ${w.ip || 'chưa có'}. Bấm Phát hotspot thì: ${hotspotHow(w)}`;
+  return `${says}Chưa có mạng.`;
+}
+
 export function Config({ st, live, onAuth }) {
   const [values, setValues] = useState(null), [power, setPower] = useState({});
+  const [going, setGoing] = useState(null);          // đang đổi mạng sang đâu
   const [busy, setBusy] = useState(null), [error, setError] = useState(null);       // {key, text}: đang đổi / lỗi của dòng nào
   const load = async () => {
     const config = await api('/api/config', undefined, 15000).catch(() => ({}));
@@ -52,7 +66,8 @@ export function Config({ st, live, onAuth }) {
   useEffect(() => {            // nhiệt độ chip và Follow (có thể vừa bị tự tắt vì nóng): đọc lại mỗi 10 giây
     const id = setInterval(async () => {
       const r = await api('/api/config', undefined, 15000).catch(() => ({}));
-      if (r.ok) setValues((v) => v && { ...v, 'board.temp_c': r.values['board.temp_c'], 'follow.enabled': r.values['follow.enabled'] });
+      if (r.ok) setGoing((g) => (g && r.values.wifi?.mode !== g && !r.values.wifi?.says ? g : null));
+      if (r.ok) setValues((v) => v && { ...v, wifi: r.values.wifi, 'board.temp_c': r.values['board.temp_c'], 'follow.enabled': r.values['follow.enabled'] });
     }, 10000);
     return () => clearInterval(id);
   }, []);
@@ -95,6 +110,11 @@ export function Config({ st, live, onAuth }) {
       <${Choice} label="Bám theo" value=${values['follow.target']} options=${TARGET} disabled=${!!busy} onChange=${set('follow.target', 'Đang đổi…')} /><//>
     <${Row} label="Nhận diện mỗi giây" note="Càng nhiều đầu quay càng mượt nhưng càng nóng" ...${row('follow.track_hz')}>
       <${Choice} label="Nhận diện mỗi giây" value=${values['follow.track_hz']} options=${RATE} disabled=${!!busy} onChange=${set('follow.track_hz', 'Đang đổi…')} /><//>
+
+    ${values.wifi?.hotspot?.ssid ? html`<h2>Mạng</h2>
+    <${Row} label="Wi-Fi" note=${wifiNote(values.wifi, going)} ...${row('wifi.mode')}>
+      <${Choice} label="Wi-Fi" value=${going || values.wifi.mode} options=${WIFI} disabled=${!!busy || !!going}
+        onChange=${(mode) => send('wifi.mode', 'Đang đổi…', '/api/config', { key: 'wifi.mode', value: mode }, () => setGoing(mode))} /><//>` : null}
 
     <h2>Loa</h2>
     <${Row} label="Âm lượng" note="Đổi ngay, vịt nhớ cho lần sau" ...${row('audio.volume')}>

@@ -5,7 +5,7 @@
     echo '{"key": ..., "value": ...}' | sudo microduck-cdc-config set
 
 Installed to /usr/local/sbin by deploy/studio.sh; Studio may run it as root without a password, so it only knows
-the keys in KEYS, the sensor switches, standup and servo.zero, checks every value, and puts the old file back if the service does not come up again.
+the keys in KEYS, the sensor switches, standup, wifi.mode and servo.zero, checks every value, and puts the old file back if the service does not come up again.
 """
 import fcntl
 import json
@@ -295,7 +295,103 @@ def standup():
     return {"on": not os.path.exists(STANDUP_OFF) if says or ROOT else None, "says": says}
 
 
+# Wi-Fi: joined to a saved network ("client"), or the duck's own ("hotspot"). Ours is a 5 GHz copy of the stock hotspot, same
+# name and password: 2.4 GHz disturbs the camera's MIPI lines, and microduck-netcheck closes the stock one after 5 idle minutes.
+HOTSPOT, STOCK_HOTSPOT = "Microduck-CDC-Hotspot", "Microduck-Hotspot"
+HOTSPOT_CHANNEL = "36"
+NET = ROOT + "/run/microduck/net.json"                    # netcheck's: the hotspot's name, password and address
+WIFI_SAYS = ROOT + "/run/microduck-cdc/wifi.json"
+
+
+def wifi_now():
+    """(connection, address) of wlan0 once it is up, else (None, None)."""
+    out = run("nmcli", "-t", "-e", "no", "-f", "GENERAL.STATE,GENERAL.CONNECTION,IP4.ADDRESS", "device", "show", "wlan0").stdout
+    got = dict(line.split(":", 1) for line in out.splitlines() if ":" in line)
+    if not got.get("GENERAL.STATE", "").startswith("100"):
+        return None, None
+    return got.get("GENERAL.CONNECTION"), got.get("IP4.ADDRESS[1]", "").split("/")[0] or None
+
+
+def wifi():
+    try:
+        net = json.loads(read(NET) or "{}")
+        says = json.loads(read(WIFI_SAYS) or "{}")
+    except ValueError:
+        net, says = {}, {}
+    name, ip = wifi_now()
+    mode = {None: "none", HOTSPOT: "hotspot", STOCK_HOTSPOT: "fallback"}.get(name, "client")
+    return {"mode": mode, "name": name, "ip": ip, "says": says.get("text"),
+            "hotspot": {"ssid": net.get("hotspot_ssid"), "psk": net.get("hotspot_psk"), "ip": net.get("hotspot_ip")}}
+
+
+def start_wifi(mode):
+    """The change cuts the link the request came over: answer first, change from a unit of its own."""
+    if mode not in ("client", "hotspot"):
+        raise Refused("Giá trị không hợp lệ.")
+    if ROOT:
+        return
+    r = run("systemd-run", "--collect", "--unit=microduck-cdc-wifi", os.path.abspath(__file__), "wifi", mode)
+    if r.returncode != 0:
+        raise Refused("Đang đổi Wi-Fi rồi, đợi khoảng một phút." if "already" in r.stderr else f"Không đổi được Wi-Fi: {r.stderr.strip()[:200]}")
+
+
+def nm(*args):
+    r = run("nmcli", *args)
+    print("nmcli", *args, "->", r.returncode, (r.stdout + r.stderr).strip()[:200], flush=True)
+    return r.returncode == 0
+
+
+def hotspot_up():
+    if run("nmcli", "connection", "show", HOTSPOT).returncode != 0:
+        if not nm("connection", "clone", STOCK_HOTSPOT, HOTSPOT):
+            return False
+    # it comes back after a reboot, ahead of the saved networks
+    return (nm("connection", "modify", HOTSPOT, "802-11-wireless.band", "a", "802-11-wireless.channel", HOTSPOT_CHANNEL,
+               "connection.autoconnect", "yes", "connection.autoconnect-priority", "100")
+            and nm("-w", "30", "connection", "up", HOTSPOT) and wifi_now()[0] == HOTSPOT)
+
+
+def hotspot_down():
+    if run("nmcli", "connection", "show", HOTSPOT).returncode == 0:
+        nm("connection", "modify", HOTSPOT, "connection.autoconnect", "no")
+    name = wifi_now()[0]
+    if name in (HOTSPOT, STOCK_HOTSPOT):
+        nm("connection", "down", name)
+
+
+def joined(seconds):
+    """On a saved network within this long. NetworkManager picks it, by its own priorities."""
+    for _ in range(seconds):
+        time.sleep(1)
+        name, ip = wifi_now()
+        if name not in (None, HOTSPOT, STOCK_HOTSPOT) and ip:
+            return True
+    return False
+
+
+def apply_wifi(mode):
+    """Never leaves the duck without a network: what cannot be reached is given up for the other one."""
+    def says(text):
+        os.makedirs(os.path.dirname(WIFI_SAYS), exist_ok=True)
+        write(WIFI_SAYS, json.dumps({"text": text}, ensure_ascii=False))
+    says(None)
+    time.sleep(1.5)                                        # the answer goes out first
+    if mode == "hotspot":
+        if not hotspot_up():
+            hotspot_down()
+            joined(45)
+            says("Không mở được hotspot, vịt đã về lại Wi-Fi.")
+    else:
+        hotspot_down()
+        if not joined(45):
+            says("Không vào được Wi-Fi nào đã lưu, vịt đã mở lại hotspot.")
+            hotspot_up()
+
+
 def set_value(key, value):
+    if key == "wifi.mode":
+        start_wifi(value)
+        return
     if key in SENSORS:
         if type(value) is not bool:
             raise Refused("Giá trị không hợp lệ.")
@@ -344,9 +440,12 @@ def main():
         if sys.argv[1:] == ["set"]:
             want = json.loads(sys.stdin.read(4096))
             set_value(want["key"], want["value"])
+        elif sys.argv[1:2] == ["wifi"] and len(sys.argv) == 3 and os.geteuid() == 0:
+            apply_wifi(sys.argv[2])
+            return
         elif sys.argv[1:] != ["get"]:
             raise Refused("usage: microduck-cdc-config get | set")
-        print(json.dumps({"ok": True, "values": {k: value_of(k) for k in KEYS} | {"servo.zero": servo_zeros(), "standup": standup(),
+        print(json.dumps({"ok": True, "values": {k: value_of(k) for k in KEYS} | {"servo.zero": servo_zeros(), "standup": standup(), "wifi": wifi(),
                                                                          **{k: active(u) for k, u in SENSORS.items()},
                                                                          "board.temp_c": board_temp()}}))
     except Refused as e:
