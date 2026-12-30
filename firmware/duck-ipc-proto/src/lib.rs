@@ -3878,6 +3878,10 @@ pub struct FollowState {
     /// Its distance by the head ToF on the newest look, metres, when the ToF had it in its beams.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tof_m: Option<f64>,
+    /// What the head is told beyond the angle that looks at it, degrees, `[pitch, yaw]`: how far
+    /// the policy's head falls short.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head_trim_deg: Option<[f64; 2]>,
     /// The head is following the target this tick.
     #[serde(default, skip_serializing_if = "not")]
     pub head: bool,

@@ -44,6 +44,14 @@
 //! the foot is below the picture and the foot ray only an upper bound. With a distance it can
 //! trust, the robot backs off a target closer than its stop distance (`vx_back_max`).
 //!
+//! **Head and trunk are a cascade.** The head is the fast inner loop: it keeps the target in the
+//! middle of the picture. The policy's head goes only part of the way it is told (walk7hg2 on the
+//! duck: about 40 %), so what is missing is integrated into the command (`k_head`, [`TRIM_MAX`]),
+//! and the turn the trunk makes meanwhile is taken off it. The trunk is the slow outer loop: it
+//! turns at `k_yaw` times the angle the head has to hold, which brings that angle back to zero,
+//! plus `turn_lead` times the rate the target itself goes round the robot — without that, a
+//! person crossing is only followed once the head is already far off.
+//!
 //! **It shares the robot** exactly as the laser does (`main.rs` arbitrates, after the laser and
 //! soccer): a deflected client stick has the legs, a client head pose has the head. While the robot
 //! is not walking, the twist goes nowhere and only the head follows.
@@ -113,9 +121,27 @@ const TOF_SIGMA_M: f64 = 0.05;
 /// Within this of the stop distance it neither walks nor backs, metres: no dithering on the line.
 const BACK_BAND_M: f64 = 0.06;
 
-/// Standing at the stop distance, the trunk turns to the target once it is this far off ahead,
-/// radians: it keeps facing, so the head comes back to the middle.
-const FACE_BAND: f64 = 0.12;
+/// Standing at the stop distance, the trunk turns to the target once it is the first of these far
+/// off ahead, radians, and until it is within the second: it keeps facing, without dithering.
+const FACE_BAND: [f64; 2] = [0.17, 0.05];
+
+/// Over how long the trunk's turn rate is averaged, seconds: a gait sways it at about 2 Hz.
+const TURN_WINDOW: Duration = Duration::from_millis(300);
+
+/// The most the head is told beyond (or short of) the angle that looks at the target, radians,
+/// `[pitch, yaw]`. Down is kept small: the head is heavy and out in front.
+const TRIM_MAX: [f64; 2] = [0.25, 0.5];
+
+/// The largest miss the trim integrates, radians: a new target far to the side is the command's
+/// to reach, not the trim's to wind up on.
+const TRIM_MISS_MAX: f64 = 0.4;
+
+/// A target not seen for this long is still aimed at, but nothing is learned from the miss, and
+/// its velocity is not trusted to turn the trunk.
+const LOOK_FRESH: Duration = Duration::from_millis(300);
+
+/// Fastest turn on the target's own motion, rad/s: past this it is noise, or right in front.
+const LEAD_TURN_MAX: f64 = 1.0;
 
 /// Where in the box the head looks, as a share of its height from the top: 0.5 is its middle.
 /// 2026-12-29 (user: "nhìn vào cỡ khoảng 65:35 từ trên xuống của bbox"): below the middle, so the
@@ -340,6 +366,12 @@ pub struct Follow {
     /// The poses of the last [`POSE_HISTORY`], newest last: a look is projected with the pose of
     /// when its picture was taken.
     poses: std::collections::VecDeque<(Instant, Pose)>,
+    /// What the head is told beyond the angle needed, `[pitch, yaw]`: the inner loop's integral.
+    trim: [f64; 2],
+    /// The last tick, for the integral's step.
+    ticked: Option<Instant>,
+    /// Turning to face the target at the stop distance ([`FACE_BAND`]).
+    facing: bool,
 }
 
 /// How far back poses are kept: the oldest picture a look can answer for (inference, the camera
@@ -398,7 +430,36 @@ impl Follow {
             last_look: None,
             trunk_height: kinematics::Model::alpha().trunk_height_m(),
             poses: std::collections::VecDeque::new(),
+            trim: [0.0; 2],
+            ticked: None,
+            facing: false,
         }
+    }
+
+    /// The head is not the follower's this tick (a client has it, or no policy is driving the
+    /// servos): what the head misses then says nothing, so the trim starts over.
+    pub fn release_head(&mut self) {
+        self.trim = [0.0; 2];
+    }
+
+    /// The trunk's turn rate, rad/s, over the last [`TURN_WINDOW`].
+    fn turn_rate(&self, now: Instant) -> f64 {
+        let Some((t1, newest)) = self.poses.back() else {
+            return 0.0;
+        };
+        let Some((t0, oldest)) = self
+            .poses
+            .iter()
+            .find(|(t, _)| now.saturating_duration_since(*t) <= TURN_WINDOW)
+        else {
+            return 0.0;
+        };
+        let dt = t1.saturating_duration_since(*t0).as_secs_f64();
+        // Over a couple of ticks the difference is mostly noise.
+        if dt < 0.1 {
+            return 0.0;
+        }
+        wrap(newest.yaw - oldest.yaw) / dt
     }
 
     pub fn active(&self) -> bool {
@@ -407,8 +468,14 @@ impl Follow {
 
     /// One tick. Never blocks; `None` while following is off.
     pub fn tick(&mut self, pose: &Pose, neck_pitch: f64, now: Instant) -> Option<Drive> {
+        let dt = self
+            .ticked
+            .replace(now)
+            .map_or(0.0, |t| now.saturating_duration_since(t).as_secs_f64().min(0.1));
         if !self.active() {
             self.target = None;
+            self.trim = [0.0; 2];
+            self.facing = false;
             return None;
         }
         let params = self.shared.params.load_full();
@@ -515,6 +582,8 @@ impl Follow {
         };
         let Some(target) = self.target.clone() else {
             self.last_look = None;
+            self.trim = [0.0; 2];
+            self.facing = false;
             return Some(Drive {
                 head: None,
                 twist: None,
@@ -543,13 +612,54 @@ impl Follow {
             state.tof_m = tof;
         }
 
+        // The place it is at now: what the head should already be on, and what the trunk faces.
+        let here = target.track.at(now);
+        let (hx, hy) = (here[0] - pose.odom[0], here[1] - pose.odom[1]);
+        let fresh_look = now.saturating_duration_since(target.seen) < LOOK_FRESH;
+
         let head = params.head.then(|| {
-            let rel = [wx, wy, target.look_z - pose.odom[2]];
-            self.fk.look_through(in_trunk(pose, rel), neck_pitch, self.centre).joints
+            // Solved about the neck where it really is (the policy holds it, the command hardly
+            // moves it), as absolute angles.
+            let look = |x: f64, y: f64| {
+                let rel = [x, y, target.look_z - pose.odom[2]];
+                self.fk
+                    .look_through(in_trunk(pose, rel), pose.head[0], self.centre)
+                    .joints
+            };
+            // What the head misses the target by, integrated; the command carries it from then on.
+            let on = look(hx, hy);
+            if fresh_look {
+                for (trim, (joint, max)) in self.trim.iter_mut().zip([1, 2].into_iter().zip(TRIM_MAX)) {
+                    let miss = (on[joint] - pose.head[joint]).clamp(-TRIM_MISS_MAX, TRIM_MISS_MAX);
+                    *trim = (*trim + params.k_head * dt * miss).clamp(-max, max);
+                }
+            }
+            // Where it will be once the head gets there, less what the trunk turns until then.
+            let (ts, tc) = (-self.turn_rate(now) * params.lead_ms / 1000.0).sin_cos();
+            let goal = look(wx * tc - wy * ts, wx * ts + wy * tc);
+            // The policy takes the head as offsets from its home pose, not as joint angles.
+            let home = head_home();
+            [
+                neck_pitch,
+                goal[1] - home[1] + self.trim[0],
+                goal[2] - home[2] + self.trim[1],
+                0.0,
+            ]
         });
+        state.head_trim_deg = head.map(|_| self.trim.map(f64::to_degrees));
+        let ahead_now = heading([hx, hy]);
+        let bearing = ahead_now[1].atan2(ahead_now[0]);
+        self.facing = bearing.abs() > FACE_BAND[usize::from(self.facing)];
+        let going = if fresh_look {
+            sweep([hx, hy], target.track.velocity())
+        } else {
+            0.0
+        };
+        let turn = (params.k_yaw * bearing + params.turn_lead * going)
+            .clamp(-params.vyaw_max, params.vyaw_max);
         let twist = params
             .walk
-            .then(|| walk_after(ahead, stop, target.clipped, &params));
+            .then(|| walk_after(ahead, turn, self.facing, stop, target.clipped, &params));
         state.twist = twist;
         Some(Drive { head, twist, state })
     }
@@ -755,31 +865,55 @@ pub(crate) fn choose(
         .map(|(i, _)| i)
 }
 
+/// An angle brought into ±π.
+fn wrap(a: f64) -> f64 {
+    a.sin().atan2(a.cos())
+}
+
+/// How fast a target at `rel` (metres from the robot) moving at `v` goes round it, rad/s.
+fn sweep(rel: [f64; 2], v: [f64; 2]) -> f64 {
+    let d2 = (rel[0] * rel[0] + rel[1] * rel[1]).max(0.04);
+    ((rel[0] * v[1] - rel[1] * v[0]) / d2).clamp(-LEAD_TURN_MAX, LEAD_TURN_MAX)
+}
+
+/// The home pose's `[neck_pitch, head_pitch, head_yaw, head_roll]`, which head commands are
+/// offsets from.
+fn head_home() -> [f64; 4] {
+    crate::mapping::head_joints_of(&duck_control::deployment::home())
+}
+
 /// The twist that keeps `stop_m` from a target at `ahead` (+x ahead, +y left, metres).
 ///
-/// Turn toward it in proportion to the bearing; walk in proportion to the distance left past
+/// `turn` is the outer loop's turn rate, used at the stop distance only while `facing` the target
+/// has to be regained. Walk in proportion to the distance left past
 /// `stop_m`, scaled by how squarely it is faced — a target behind the shoulder is turned to before
 /// it is walked to. Never closer when the target's distance is not known (`clipped`: its foot
 /// below the picture and no ToF on it): it is then only an upper bound. Closer than `stop_m` by
 /// more than [`BACK_BAND_M`], with the distance known and the target ahead, it backs off.
-fn walk_after(ahead: [f64; 2], stop_m: f64, clipped: bool, p: &FollowParams) -> [f64; 3] {
+fn walk_after(
+    ahead: [f64; 2],
+    turn: f64,
+    facing: bool,
+    stop_m: f64,
+    clipped: bool,
+    p: &FollowParams,
+) -> [f64; 3] {
     let distance = ahead[0].hypot(ahead[1]);
     let bearing = ahead[1].atan2(ahead[0]);
-    let vyaw = (p.k_yaw * bearing).clamp(-p.vyaw_max, p.vyaw_max);
     if distance <= stop_m {
         // There: keep facing it, so the head comes back to the middle.
-        let turn = if bearing.abs() > FACE_BAND { vyaw } else { 0.0 };
+        let turn = if facing { turn } else { 0.0 };
         let back = !clipped && distance < stop_m - BACK_BAND_M && bearing.abs() < 0.6;
         let vx = if back { -(p.k_dist * (stop_m - distance)).min(p.vx_back_max) } else { 0.0 };
         return [vx, 0.0, turn];
     }
-    let facing = bearing.cos().max(0.0);
+    let squarely = bearing.cos().max(0.0);
     let vx = if clipped {
         0.0
     } else {
-        (p.k_dist * (distance - stop_m) * facing).clamp(0.0, p.vx_max)
+        (p.k_dist * (distance - stop_m) * squarely).clamp(0.0, p.vx_max)
     };
-    [vx, 0.0, vyaw]
+    [vx, 0.0, turn]
 }
 
 /// The ToF reader: while following is on with `[follow] tof`, hold a `tof.stream` subscription
@@ -1027,6 +1161,13 @@ mod tests {
         }
     }
 
+    /// [`walk_after`] with the turn of a target standing still at `ahead`.
+    fn walk(ahead: [f64; 2], stop_m: f64, clipped: bool, p: &FollowParams) -> [f64; 3] {
+        let bearing = ahead[1].atan2(ahead[0]);
+        let turn = (p.k_yaw * bearing).clamp(-p.vyaw_max, p.vyaw_max);
+        walk_after(ahead, turn, bearing.abs() > FACE_BAND[0], stop_m, clipped, p)
+    }
+
     /// Standing upright at the origin, heading +x, odometry at the trained trunk height.
     fn standing() -> Pose {
         Pose {
@@ -1207,10 +1348,10 @@ mod tests {
     #[test]
     fn close_or_clipped_does_not_walk_closer() {
         let p = params();
-        assert_eq!(walk_after([0.25, 0.0], 0.30, false, &p), [0.0, 0.0, 0.0]);
-        let [vx, _, _] = walk_after([1.0, 0.0], 0.30, false, &p);
+        assert_eq!(walk([0.25, 0.0], 0.30, false, &p), [0.0, 0.0, 0.0]);
+        let [vx, _, _] = walk([1.0, 0.0], 0.30, false, &p);
         assert!(vx > 0.0);
-        let [vx, _, vyaw] = walk_after([1.0, 0.4], 0.30, true, &p);
+        let [vx, _, vyaw] = walk([1.0, 0.4], 0.30, true, &p);
         assert_eq!(vx, 0.0, "clipped: no closer");
         assert!(vyaw > 0.0, "but still turns to it");
     }
@@ -1402,15 +1543,15 @@ mod tests {
     #[test]
     fn too_close_backs_off_when_the_distance_is_known() {
         let p = FollowParams::default();
-        let [vx, _, _] = walk_after([0.15, 0.0], 0.30, false, &p);
+        let [vx, _, _] = walk([0.15, 0.0], 0.30, false, &p);
         assert!(vx < 0.0 && vx >= -p.vx_back_max, "{vx}");
-        assert_eq!(walk_after([0.15, 0.0], 0.30, true, &p)[0], 0.0, "clipped: no distance to trust");
-        assert_eq!(walk_after([0.27, 0.0], 0.30, false, &p), [0.0, 0.0, 0.0], "inside the band: still");
-        let [vx, _, vyaw] = walk_after([0.25, 0.08], 0.30, false, &p);
+        assert_eq!(walk([0.15, 0.0], 0.30, true, &p)[0], 0.0, "clipped: no distance to trust");
+        assert_eq!(walk([0.27, 0.0], 0.30, false, &p), [0.0, 0.0, 0.0], "inside the band: still");
+        let [vx, _, vyaw] = walk([0.25, 0.08], 0.30, false, &p);
         assert_eq!(vx, 0.0);
         assert!(vyaw > 0.0, "keeps facing it");
         let no_back = FollowParams { vx_back_max: 0.0, ..p };
-        assert_eq!(walk_after([0.15, 0.0], 0.30, false, &no_back)[0], 0.0);
+        assert_eq!(walk([0.15, 0.0], 0.30, false, &no_back)[0], 0.0);
     }
 
     /// The head puts the target in the middle of the picture, not on the lens axis: a target
@@ -1440,6 +1581,80 @@ mod tests {
         o.ray = intr.upright_ray(560.0, 640.0);
         let found = candidates(&fk, &intr, &[o], &pose, floor, &params());
         assert!(found[0].off_centre_deg[0] > 8.0, "right of the middle: {:?}", found[0].off_centre_deg);
+    }
+
+    /// **The cascade.** A duck whose head goes 45 % of the way it is told, 0.4 s late, and whose
+    /// trunk turns 0.3 s late with a gait's sway on it, following a person: the picture comes
+    /// back to them, and the trunk turns until the head looks straight ahead.
+    fn follow_loop(p: FollowParams, person: &dyn Fn(f64) -> f64) -> (Vec<f64>, Vec<f64>) {
+        let home = head_home();
+        let mut f = Follow::new(p, CameraIntrinsics::alpha());
+        let t0 = Instant::now();
+        let dt = 0.02;
+        let mut pose = Pose { head: home, ..standing() };
+        let (mut heads, mut turns) = (vec![0.0; 14], vec![0.0; 7]);
+        let (mut rate, mut misses, mut held) = (0.0, Vec::new(), Vec::new());
+        for i in 0..600 {
+            let t = i as f64 * dt;
+            let now = t0 + Duration::from_secs_f64(t);
+            let at = |t: f64| [1.5 * person(t).cos(), 1.5 * person(t).sin()];
+            let (a, b) = (at(t), at(t + 0.01));
+            let mut track = Track::new(a, [[0.01, 0.0], [0.0, 0.01]], now);
+            track.x[2] = (b[0] - a[0]) / 0.01;
+            track.x[3] = (b[1] - a[1]) / 0.01;
+            f.target = Some(Locked { label: "person".into(), track, look_z: 0.4, clipped: false, seen: now });
+            let drive = f.tick(&pose, 0.0, now).unwrap();
+            heads.push(drive.head.unwrap()[2]);
+            turns.push(drive.twist.unwrap()[2]);
+            pose.head[2] += dt / 0.12 * (0.45 * heads[heads.len() - 14] - pose.head[2]);
+            rate += dt / 0.16 * (turns[turns.len() - 7] - rate);
+            pose.yaw += dt * (rate + 0.3 * (std::f64::consts::TAU * 1.8 * t).sin());
+            pose.imu = [(pose.yaw / 2.0).cos(), 0.0, 0.0, (pose.yaw / 2.0).sin()];
+            let rel = [a[0], a[1], 0.4 - pose.odom[2]];
+            let on = f.fk.look_through(in_trunk(&pose, rel), pose.head[0], f.centre).joints;
+            misses.push((on[2] - pose.head[2]).to_degrees());
+            held.push((person(t) - pose.yaw).to_degrees());
+        }
+        (misses, held)
+    }
+
+    #[test]
+    fn the_head_centres_the_person_and_the_trunk_brings_the_head_back() {
+        let rms = |v: &[f64]| (v.iter().map(|x| x * x).sum::<f64>() / v.len() as f64).sqrt();
+        let p = || FollowParams { vyaw_max: 1.5, ..params() };
+        let open = || FollowParams { k_head: 0.0, turn_lead: 0.0, ..p() };
+        for (name, person, limit) in [
+            ("aside", (&|_| 0.8) as &dyn Fn(f64) -> f64, 5.0),
+            ("crossing", &|t: f64| 0.6 * (t - 1.0).max(0.0), 7.0),
+        ] {
+            let (miss, held) = follow_loop(p(), person);
+            let (old, old_held) = follow_loop(open(), person);
+            eprintln!("{name}: picture miss {:.1} (without {:.1}), person off ahead {:.1} (without {:.1}) deg rms",
+                rms(&miss[250..]), rms(&old[250..]), rms(&held[250..]), rms(&old_held[250..]));
+            assert!(rms(&miss[250..]) < limit, "{name}: {}", rms(&miss[250..]));
+            assert!(rms(&held[250..]) < 10.0, "{name}: {}", rms(&held[250..]));
+        }
+    }
+
+    /// Head commands are offsets from home: a target the head already looks at from its home
+    /// pose asks for no more than nothing.
+    #[test]
+    fn a_target_already_looked_at_asks_the_head_for_nothing() {
+        let mut f = Follow::new(params(), CameraIntrinsics::alpha());
+        let pose = Pose { head: head_home(), ..standing() };
+        let cam = f.fk.camera_in_trunk_cv2(pose.head);
+        let ray = cam.quat.rotate([f.centre[0], f.centre[1], 1.0]);
+        let at: [f64; 3] = std::array::from_fn(|i| cam.pos[i] + 1.5 * ray[i]);
+        let now = Instant::now();
+        f.target = Some(Locked {
+            label: "person".into(),
+            track: Track::new([at[0], at[1]], [[0.01, 0.0], [0.0, 0.01]], now),
+            look_z: at[2] + pose.odom[2],
+            clipped: false,
+            seen: now,
+        });
+        let head = f.tick(&pose, 0.0, now).unwrap().head.unwrap();
+        assert!(head[1].abs() < 0.02 && head[2].abs() < 0.02, "{head:?}");
     }
 
     /// Off is off.

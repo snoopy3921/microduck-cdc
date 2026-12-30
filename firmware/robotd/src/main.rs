@@ -3862,6 +3862,9 @@ async fn control_loop<T: RobotIo>(
                     && snapshot.command.twist.iter().any(|v| *v != 0.0);
                 let client_head = snapshot.head_age < LASER_CLIENT_HEAD
                     && snapshot.command.head.iter().any(|v| v.abs() > 1e-3);
+                if client_head || !snapshot.enabled || bringup != Bringup::Ready {
+                    follow.release_head();
+                }
                 if let Some(head) = drive.head
                     && !client_head
                 {

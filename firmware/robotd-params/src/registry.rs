@@ -1085,7 +1085,17 @@ pub const REGISTRY: &[Entry] = &[
     entry(
         "follow.k_yaw",
         Kind::Float,
-        "Turn rate per radian of bearing, 1/s",
+        "Turn rate per radian the head has to look off ahead, 1/s",
+    ),
+    entry(
+        "follow.k_head",
+        Kind::Float,
+        "How fast what the head misses the target by is added to its command, 1/s",
+    ),
+    entry(
+        "follow.turn_lead",
+        Kind::Float,
+        "How much of the target's own motion round the robot the trunk turns with, 0-1",
     ),
     entry("follow.vx_max", Kind::Float, "Fastest forward speed, m/s"),
     entry("follow.vyaw_max", Kind::Float, "Fastest turn, rad/s"),

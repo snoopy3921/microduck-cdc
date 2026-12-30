@@ -117,7 +117,8 @@
 # 12-27 21:30 walk6r3 16996 (walk6r2 + calm run: lower jerk slack, clearance + lean penalties when running; contract ±0.6) in walk and stand_test (user: "nạp"), after the zero re-tune. walk6r2 14997 was b868939d9fcfb25ca26fe63530040434.
 # 12-29 walk7hbt 27994 (head anywhere for Follow, back 0.4, turn 2.0/1.0, head jerk cost; pack with the trained head and twist ranges) in walk and stand_test (user: deploy when the duck is up). walk6r3 16996 was 0ca3e7b00eae10f75e1b3cc1b6b0db3d.
 # 12-29 walk7hg2 30993 (walk7hbt + strong gaze_steady cost: the "chicken head", camera turns 24 % less in sim, turn 1.0 -> 0.74) in walk and stand_test (user: "nạp thử 1."). walk7hbt 27994 was e4048556b02336fbf984cff90b489c37.
-"walk" = "/opt/robot/microduck-cdc/models/65c0cf6d413bff6cc4dc116614fe68db/policy.onnx"
+# 12-29 23:25 back to walk7hbt 27994 in walk and stand_test (user: "trước hôm nay có bản đầu êm á, nạp lại bản đó đi, t thấy chạy nhanh hơn"). walk7hg2 30993 was 65c0cf6d413bff6cc4dc116614fe68db.
+"walk" = "/opt/robot/microduck-cdc/models/e4048556b02336fbf984cff90b489c37/policy.onnx"
 "sitstand" = "/opt/robot/feetech-ft5-r5/models/1c94934c6421ec72ed48079cea749668/policy.onnx"
 "stand" = "none"
 "ground_pick" = "/opt/robot/feetech-ft5-r5/models/b14e3a8b56ddbb8d2d831e727774a168/policy.onnx"
@@ -355,7 +356,7 @@ name = "stand_test"
 # 12-27 21:30 walk6r3 16996 here too, same model as walk.
 # 12-29 walk7hbt 27994 here too, same model as walk.
 # 12-29 walk7hg2 30993 here too, same model as walk.
-path = "/opt/robot/microduck-cdc/models/65c0cf6d413bff6cc4dc116614fe68db/policy.onnx"
+path = "/opt/robot/microduck-cdc/models/e4048556b02336fbf984cff90b489c37/policy.onnx"
 duration = 5.0
 chain = false
 command = [0.0, 0.0, 0.0]
@@ -387,7 +388,13 @@ head = true
 # 12-29 walk on (user: "h cả vịt follow dc chưa"), at most the trained speeds (walk7hbt: 0.3 forward, 1.0 half turn).
 walk = true
 vx_max = 0.3
-vyaw_max = 1.0
+vyaw_max = 1.5
+# 12-30 cascade (user: "cái đầu đưa obj về tâm đồng thời thân phải xoay"): the head centres the person and adds what it falls
+# short of to its command (k_head), the trunk turns to bring the head back to 0 (k_yaw) and with the person's own motion
+# (turn_lead). vyaw_max 1.0 -> 1.5: what walk7i trained while walking.
+k_yaw = 1.2
+k_head = 1.5
+turn_lead = 0.7
 # The default 8 looks/s while tracking took the board to 99 C in a minute (with mediad and Tailscale); 2/s.
 # 12-29 searching at 8 looks/s too (user: "t ra lệnh tìm 8l/s"), fan fitted.
 # 12-29 30 looks a second (user: "tầm 30l/s ngon á"): the cut model on detectd, ~17 ms a look.
