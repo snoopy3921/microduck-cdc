@@ -3,7 +3,7 @@ import hashlib, json, shutil, sys
 from pathlib import Path
 import onnx
 onnx_path, out, label, iteration = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3], int(sys.argv[4])
-src = Path('/home/giahuy/workspace/RL/microduck-cdc/behavior/walk-yanke01')
+src = Path.home() / ('workspace/RL/microduck-cdc/behavior/walk-yanke01')
 out.mkdir(parents=True, exist_ok=True)
 shutil.copy(onnx_path, out / 'policy.onnx')
 sha = hashlib.sha256((out / 'policy.onnx').read_bytes()).hexdigest()
