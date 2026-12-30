@@ -135,3 +135,46 @@ def with_profile(
 ) -> Callable[[], mujoco.MjSpec]:
     """Wrap a robot spec_fn so that it returns the model with our masses."""
     return partial(_build_spec, base, profile)
+
+
+# 2026-12-25 14:50: the trunk's only collision shapes were the NP-F970 battery and its support (|y| < 27 mm); the
+# left and right shells (|y| up to ~45 mm) were visual only. On the real duck, lying on its back after a kick,
+# walk4 4250 sat still 1-2 s against the hip-roll stop, where the sim duck rolled onto its side in 0.3 s from the
+# same pose (scripts/eval_realpose.py). These give the shells collision copies, like the battery's.
+SHELL_MESHES = ("left_shell", "right_shell")
+
+
+def add_shell_collisions(spec: mujoco.MjSpec) -> mujoco.MjSpec:
+    added = 0
+    for body in spec.bodies:
+        geoms = list(body.geoms)
+        ref = next((g for g in geoms if g.type == mujoco.mjtGeom.mjGEOM_MESH and g.meshname == "np_f970"
+                    and (g.contype or g.conaffinity)), None)
+        for g in geoms:
+            if g.type == mujoco.mjtGeom.mjGEOM_MESH and g.meshname in SHELL_MESHES and not (g.contype or g.conaffinity):
+                c = body.add_geom()
+                c.type = mujoco.mjtGeom.mjGEOM_MESH
+                c.meshname = g.meshname
+                c.pos = g.pos
+                c.quat = g.quat
+                c.name = f"{g.meshname}_collision"  # named: mjlab disables named geoms its CollisionCfg does not match
+                c.contype = ref.contype if ref is not None else 1
+                c.conaffinity = ref.conaffinity if ref is not None else 1
+                c.condim = ref.condim if ref is not None else 3
+                if ref is not None:
+                    c.friction = ref.friction
+                c.group = 3
+                c.mass = 0.0
+                c.density = 0.0
+                added += 1
+    if added != len(SHELL_MESHES):
+        raise ValueError(f"expected {len(SHELL_MESHES)} shell geoms, added {added}")
+    return spec
+
+
+def _with_shells(base: Callable[[], mujoco.MjSpec]) -> mujoco.MjSpec:
+    return add_shell_collisions(base())
+
+
+def with_shell_collisions(base: Callable[[], mujoco.MjSpec]) -> Callable[[], mujoco.MjSpec]:
+    return partial(_with_shells, base)

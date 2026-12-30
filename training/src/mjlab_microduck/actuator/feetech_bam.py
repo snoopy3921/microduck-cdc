@@ -5,6 +5,7 @@ which mjlab never calls. Seed from measured position on each world's first
 compute after reset, once reset events have set that world's new joint pose.
 """
 
+import dataclasses
 from dataclasses import dataclass
 
 import torch
@@ -20,6 +21,10 @@ class FeetechBamActuator(FrictionDRBamActuator):
         self._goal_reset_pending = torch.ones(
             (data.nworld, 1), dtype=torch.bool, device=device
         )
+        # 2026-12-26: per-env, per-joint dead band (rad) on the position error. The real HD-1910 does not move for a
+        # few degrees of error under load (walk8 lay still 90 s with targets 1-3 deg off), the BAM model pushes at
+        # any error; with the band the servo pushes as if the error were |e| - band. 0 = off (default).
+        self.deadband = torch.zeros_like(self._prev_motor_torque)
 
     def reset(self, env_ids: torch.Tensor | slice | None = None) -> None:
         super().reset(env_ids)
@@ -36,6 +41,10 @@ class FeetechBamActuator(FrictionDRBamActuator):
             self._goal_reset_pending, cmd.pos, actuator.q_target_smooth
         )
         self._goal_reset_pending.zero_()
+        if self.deadband.any():
+            e = cmd.position_target - cmd.pos
+            e = torch.sign(e) * torch.clamp(e.abs() - self.deadband, min=0.0)
+            cmd = dataclasses.replace(cmd, position_target=cmd.pos + e)
         return super().compute(cmd)
 
 

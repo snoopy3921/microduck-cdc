@@ -46,3 +46,16 @@ JSON 的 `command_delay` 保留来源值；mjlab 的命令队列延迟由上述 
 revision above under Apache-2.0. It is not an independently identified model by
 this replica project. Local integration changes are the additional HD1910 task
 configuration and documentation; original attribution is retained.
+
+## ftservo_hd1910_m6.json (Feetech's own HD-1910 parameters)
+
+From [ftservo/ftservo-bam](https://gitee.com/ftservo/ftservo-bam) at
+`bab3967811f0bec8b79898cb03e7f5812fe581f9`, file
+`bam/params/feetech_hd1910_7_4V/m6.json` (Apache-2.0, © 2026 ftservo; recorded
+with a loaded arm at 7.4 V, P from 4 to 64). Feetech fit them with their own
+HD1910 control model (error gain 0.163, no target rate limit). To run them
+through the STS3215 control model that mjlab's BAM bridge uses, three keys were
+added: `error_gain_ratio` = 0.163 / 0.166, `max_velocity` = 100 (no rate
+limit), `actuator` = "sts3215". The fitted values are unchanged. The servo's
+D register during Feetech's recordings is not documented (factory D is 40;
+our duck runs D = 0).
