@@ -90,9 +90,25 @@ export function QuickActions({ st, live }) {
   const doing = st?.posture === 'skill';
   const button = (x) => html`<button type="button" key=${x.id} title=${x.about} aria-disabled=${busy || !!refusal(x)}
     class=${x.id === 'stand' && live && !standing && !doing ? 'go' : ''} onClick=${() => run(x)}>${x.name}</button>`;
+  // mỏ: robotd giữ độ mở cuối cùng; mỏ chỉ có lực khi vịt đang đứng. Kêu thì mỏ tự há theo tiếng
+  const [beak, setBeak] = useState(false), [said, setSaid] = useState(null);
+  useEffect(() => setSaid(null), [standing]);
+  useEffect(() => { if (!standing && beak) { setBeak(false); link.cmd('mouth', { open: 0 }); } }, [standing, beak]);
+  const toggleBeak = async () => {
+    if (!standing) { setSaid('Vịt chưa đứng nên mỏ chưa có lực'); return; }
+    const r = await link.cmd('mouth', { open: beak ? 0 : 1 });
+    if (r.ok) setBeak(!beak);
+    setSaid(r.ok ? null : r.error || 'Vịt không nhận lệnh');
+  };
+  const quack = async () => {
+    const r = await link.cmd('quack');
+    setSaid(r.ok && r.data?.accepted !== false ? null : r.error || 'Vịt không kêu được: loa đang tắt');
+  };
   return html`<section class="card qa" aria-label="Hành động">
     <div class="qa-grid qa-pose">${items.filter((x) => isPose(x.id)).map(button)}</div>
     <div class="qa-grid">${items.filter((x) => !isPose(x.id) && !QUICK_HIDDEN.includes(x.id)).map(button)}</div>
-    <p class=${note?.bad ? 'bad' : ''} role="status">${note?.text || (standing ? 'Bấm là vịt làm luôn.' : doing ? 'Vịt đang làm động tác.' : live ? 'Vịt chưa đứng, bấm Đứng dậy trước.' : 'Chưa có số liệu từ vịt.')}</p>
+    <div class="qa-grid qa-beak"><button type="button" aria-disabled=${!live} onClick=${quack}>Kêu</button>
+      <button type="button" aria-pressed=${beak} aria-disabled=${!standing} onClick=${toggleBeak}>${beak ? 'Khép mỏ' : 'Há mỏ'}</button></div>
+    <p class=${said || note?.bad ? 'bad' : ''} role="status">${said || note?.text || (standing ? 'Bấm là vịt làm luôn.' : doing ? 'Vịt đang làm động tác.' : live ? 'Vịt chưa đứng, bấm Đứng dậy trước.' : 'Chưa có số liệu từ vịt.')}</p>
   </section>`;
 }

@@ -61,6 +61,7 @@ button:focus-visible { outline: 2px solid var(--yellow); outline-offset: 2px; }
 .qa-grid button:hover { background: rgba(255, 255, 255, 0.2); } .qa-grid button:active { background: rgba(255, 255, 255, 0.3); }
 .qa-grid button[aria-disabled="true"] { opacity: 0.5; }
 .qa-pose button { background: rgba(255, 255, 255, 0.2); font-weight: 600; } .qa-pose button.go, .qa-pose button.go:hover { background: var(--yellow); color: #1D1D1F; }
+.qa-beak { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--edge); }
 .qa > p { min-height: 36px; margin-top: 10px; }
 
 .status { position: absolute; left: var(--pad); top: 74px; z-index: 4; display: flex; gap: 14px; width: min(772px, calc(100vw - 2 * var(--pad))); padding: 14px; border: 1px solid var(--edge); border-radius: 14px; background: rgba(16, 21, 26, 0.95); }

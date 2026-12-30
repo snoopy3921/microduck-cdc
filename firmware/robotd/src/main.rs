@@ -5904,7 +5904,12 @@ async fn control_loop<T: RobotIo>(
         // keeps it so. Under a mouth-family policy the same opening is the next mouth command.
         // R17: a homed robot holding HOME can use the same official mouth intent.
         // Startup, homing, relax, limp-fall and a blind bus still keep the held target.
-        let open = snapshot.mouth.max(idle.mouth);
+        // A sound opens the beak too, unless an emotion is playing: its keyframes have the beak.
+        let quack = match (&playing, voice.as_ref()) {
+            (None, Some(voice)) => voice.beak(),
+            _ => 0.0,
+        };
+        let open = snapshot.mouth.max(idle.mouth).max(quack);
         let mouth_ready = mouth_intent_ready(
             bringup == Bringup::Ready,
             in_limp_fall,
