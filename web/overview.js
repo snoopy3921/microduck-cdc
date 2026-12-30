@@ -1,4 +1,5 @@
-// Trang chính. Tab Tổng quan: hình camera phủ kín màn hình, số liệu nổi trong suốt lên trên, nút lái ở ô tay cầm. Các tab khác không mở ToF;
+// Trang chính. Tab Tổng quan: camera ở giữa, Follow và hành động bên trái, lái bên phải; số liệu thu trong nút trạng thái, bấm thì mở.
+// ToF chỉ mở khi bảng trạng thái đang mở. Điện thoại (dưới 900 px): xếp một cột và cuộn, nút Thả lỏng dính trên cùng. Các tab khác không mở ToF;
 // camera thì giữ thêm CAMERA_LINGER_MS sau khi rời Tổng quan, vì mediad tắt hẳn cảm biến khi không còn ai xem và bật lại mất 1-2 s.
 //
 // Backend là duck-web (Rust, firmware/duck-web): trạng thái và lệnh qua /ws (link.js), 10 lần/giây.
@@ -9,7 +10,8 @@ import { link, api, session, login } from './link.js';
 import { Duck3D } from './duck3d.js';
 import { Config } from './config.js';
 import { Servos } from './servos.js';
-import { Action } from './action.js';
+import { Action, QuickActions } from './action.js';
+import { Follow } from './follow.js';
 import { Move } from './move.js';
 import { Diary } from './diary.js';
 import { Vosk } from './vosk.js';
@@ -65,16 +67,17 @@ function useCamera(video, on) {
   return cam;
 }
 
-function CameraView({ video, cam, fit, hidden }) {
+function CameraView({ video, cam, fit, hidden, onFit }) {
   const rotate = cam.metadata?.rotate || 0;      // góc do mediad báo: đặt bằng deploy/camera.sh, không sửa ở đây
   const sideways = rotate === 90 || rotate === 270;
   return html`<div class="cam" hidden=${hidden}>
     <video ref=${video} muted playsInline autoPlay aria-label="Hình từ camera của vịt" class=${cam.state === 'playing' ? 'on' : ''}
-      style=${{ objectFit: fit ? 'contain' : 'cover', width: sideways ? '100vh' : '100vw', height: sideways ? '100vw' : '100vh',
+      style=${{ objectFit: fit ? 'contain' : 'cover', width: sideways ? '100cqh' : '100cqw', height: sideways ? '100cqw' : '100cqh',
         transform: `translate(-50%, -50%) rotate(${rotate}deg)` }}></video>
     ${cam.state === 'playing' ? html`<${CameraBoxes} detections=${cam.detections} fit=${fit} />` : null}
     ${cam.state !== 'playing' ? html`<div class="cam-empty" role="status">
-      <b>${CAMERA[cam.state] || 'Chưa có hình'}</b>${cam.error ? html`<span>${cam.error}</span>` : null}</div>` : null}
+      <b>${CAMERA[cam.state] || 'Chưa có hình'}</b>${cam.error ? html`<span>${cam.error}</span>` : null}</div>`
+      : html`<button type="button" class="glass cam-fit" onClick=${onFit}>${fit ? 'Phủ kín' : 'Hiện trọn hình'}</button>`}
   </div>`;
 }
 
@@ -186,41 +189,58 @@ function StopButton({ st, open }) {
     ${err ? html`<span class="stop-err" role="alert">${err}</span>` : null}
     <button class=${`stop${done ? ' done' : doubtful ? ' doubtful' : ''}`} disabled=${!open} onClick=${(e) => { e.currentTarget.blur(); fire(); }}
       title="Thả lỏng cả 15 servo. Vịt sẽ mềm ra, nhớ đỡ nó.">${!open ? 'Mất kết nối' : busy ? 'Đang thả…' : done ? 'Đã thả lỏng' : doubtful ? 'Thả lỏng (có thể không được)' : 'Thả lỏng'}${
-      open && !busy ? html`<kbd>Space</kbd>` : null}</button></div>`;
+      open && !busy ? html`<kbd class="keys-only">Space</kbd>` : null}</button></div>`;
 }
 
-// ---------------- các ô thông tin ----------------
+// ---------------- nút trạng thái ----------------
 
-function Tile({ label, value, unit, note, kind, children }) {
-  return html`<div class=${`tile${kind ? ` ${kind}` : ''}`}>
-    <span class="label">${label}</span>
-    <span class="value">${value}${unit ? html`<small>${unit}</small>` : null}</span>
-    ${children}
-    <span class="note">${note || ' '}</span></div>`;
-}
-
-function Tiles({ st, live, cam, tof }) {
+// Mỗi số liệu một ô; `alert` là câu ngắn hiện ngay trên nút khi số liệu đó có vấn đề
+function stats({ st, live, cam, tof }) {
   const off = { value: '—', note: !live ? 'Mất liên lạc' : st.posture === 'absent' ? 'Cần robotd chạy' : 'Chưa có số liệu' };
-  // robotd tắt thì backend vẫn gửi số servo cũ: chỉ nhiệt độ bo mạch và tay cầm là không phụ thuộc robotd
+  // robotd tắt thì backend vẫn gửi số servo cũ: chỉ nhiệt độ bo mạch là không phụ thuộc robotd
   const all = live && st ? st : {}, s = all.posture === 'absent' ? {} : all;
-  const b = s.battery || {}, sv = s.servos || {}, cpu = all.cpu || {}, pad = all.pad || {};
+  const b = s.battery || {}, sv = s.servos || {}, cpu = all.cpu || {};
   const imu = IMU[s.imu?.status];
   const lost = isNum(sv.online) && sv.online < (sv.total ?? 15);
   const near = tof.state === 'ready' && isNum(tof.nearest_mm) ? distance(tof.nearest_mm) : null;
-  return html`<section class="tiles" aria-label="Thông tin">
-    <${Tile} label="Pin" ...${isNum(b.pct) ? { value: num(b.pct), unit: '%', note: `${num(b.volts, 2)} V`, kind: b.red ? 'bad' : b.warn ? 'warn' : null }
-      : isNum(b.volts) ? { value: num(b.volts, 2), unit: 'V', note: 'Đang ước tính %' } : off}>
-      ${isNum(b.pct) ? html`<span class="bar"><i style=${{ width: `${Math.max(0, Math.min(100, b.pct))}%` }}></i></span>` : null}<//>
-    <${Tile} label="Servo" ...${isNum(sv.online) ? { value: sv.online, unit: `/ ${sv.total ?? 15}`, kind: lost ? 'bad' : null,
-      note: lost ? `Mất: ${(sv.stale || []).join(', ')}` : sv.hottest ? html`Nóng nhất ${num(sv.hottest.c)} °C, <span>${sv.hottest.name}</span>` : '' } : off} />
-    <${Tile} label="IMU" ...${imu ? { value: isNum(s.tilt_deg) ? `${num(s.tilt_deg)}°` : '—', unit: 'nghiêng', note: imu[0], kind: imu[1] } : off} />
-    <${Tile} label="Camera" ...${cam.state === 'playing' ? { value: isNum(cam.fps) ? num(cam.fps) : '—', unit: 'fps', note: `${cam.width} × ${cam.height}${looks(cam)}` }
-      : { value: '—', note: CAMERA[cam.state] || 'Chưa có hình', kind: cam.state === 'error' ? 'bad' : null }} />
-    <${Tile} label="ToF" ...${tof.state === 'ready' ? near ? { value: near[0], unit: near[1], note: 'Vật gần nhất' } : { value: '—', note: 'Không có vật trong tầm đo' }
-      : { value: '—', note: TOF[tof.state] || 'Không đọc được', kind: tof.state === 'error' ? 'bad' : null }} />
-    <${Move} st=${st} live=${live && all.posture !== 'absent'} pad=${pad.known ? pad.connected ? `Tay cầm: ${pad.name || 'đã nối'}` : 'Tay cầm: chưa nối' : 'Tay cầm: —'} />
-    <${Tile} label="Nhiệt độ" ...${isNum(cpu.c) ? { value: num(cpu.c), unit: '°C', kind: cpu.throttled ? 'bad' : cpu.hot ? 'warn' : null,
-      note: cpu.throttled ? 'Quá nóng, đã giảm xung' : cpu.hot ? 'Hơi nóng' : 'Bo mạch' } : off} />
+  return [
+    { label: 'Pin', ...(isNum(b.pct) ? { value: num(b.pct), unit: '%', note: `${num(b.volts, 2)} V`, kind: b.red ? 'bad' : b.warn ? 'warn' : null, alert: `Pin yếu ${num(b.pct)}%` }
+      : isNum(b.volts) ? { value: num(b.volts, 2), unit: 'V', note: 'Đang ước tính %' } : off) },
+    { label: 'Nhiệt độ', ...(isNum(cpu.c) ? { value: num(cpu.c), unit: '°C', kind: cpu.throttled ? 'bad' : cpu.hot ? 'warn' : null, alert: `Nóng ${num(cpu.c)} °C`,
+      note: cpu.throttled ? 'Quá nóng, đã giảm xung' : cpu.hot ? 'Hơi nóng' : 'Bo mạch' } : off) },
+    { label: 'Servo', ...(isNum(sv.online) ? { value: sv.online, unit: `/ ${sv.total ?? 15}`, kind: lost ? 'bad' : null, alert: `Mất ${(sv.total ?? 15) - sv.online} servo`,
+      note: lost ? `Mất: ${(sv.stale || []).join(', ')}` : sv.hottest ? `Nóng nhất ${num(sv.hottest.c)} °C, ${sv.hottest.name}` : '' } : off) },
+    { label: 'IMU', ...(imu ? { value: isNum(s.tilt_deg) ? `${num(s.tilt_deg)}°` : '—', unit: 'nghiêng', note: imu[0], kind: imu[1], alert: `IMU: ${imu[0].toLowerCase()}` } : off) },
+    { label: 'Camera', ...(cam.state === 'playing' ? { value: isNum(cam.fps) ? num(cam.fps) : '—', unit: 'fps', note: `${cam.width} × ${cam.height}${looks(cam)}` }
+      : { value: '—', note: CAMERA[cam.state] || 'Chưa có hình', kind: cam.state === 'error' ? 'bad' : null, alert: 'Camera mất hình' }) },
+    { label: 'ToF', ...(tof.state === 'ready' ? near ? { value: near[0], unit: near[1], note: 'Vật gần nhất' } : { value: '—', note: 'Không có vật trong tầm đo' }
+      : { value: '—', note: TOF[tof.state] || 'Không đọc được', kind: tof.state === 'error' ? 'bad' : null, alert: 'ToF không đọc được' }) },
+  ];
+}
+
+// Trên nút: bình thường là pin và nhiệt độ; có chuyện thì là chuyện nặng nhất
+function summary(list) {
+  const wrong = [...list.filter((x) => x.kind === 'bad'), ...list.filter((x) => x.kind === 'warn')];
+  if (wrong.length) return { kind: wrong[0].kind, text: `${wrong[0].alert}${wrong.length > 1 ? ` +${wrong.length - 1}` : ''}` };
+  const [pin, temp] = list;
+  return { text: [pin.unit && `Pin ${pin.value}${pin.unit === '%' ? '%' : ` ${pin.unit}`}`, temp.unit && `${temp.value} ${temp.unit}`].filter(Boolean).join(' · ') };
+}
+
+function StatusButton({ name, posture, running, sum, open, onToggle }) {
+  return html`<button type="button" class=${`who${sum.kind ? ` ${sum.kind}` : ''}`} aria-expanded=${open} aria-controls="status" title="Trạng thái của vịt" onClick=${onToggle}>
+    <i class=${sum.kind || (running ? 'ok' : 'off')}></i><b>${name}</b><span class=${sum.text ? 'who-posture' : ''}>${posture}</span>
+    ${sum.text ? html`<strong>${sum.text}</strong>` : null}
+    <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d=${open ? 'M3 10.5L8 5.5L13 10.5' : 'M3 5.5L8 10.5L13 5.5'} /></svg></button>`;
+}
+
+function StatusPanel({ list, st, running, tof }) {
+  return html`<section class="status" id="status" aria-label="Trạng thái">
+    <div class="status-list">${list.map((x) => html`<div key=${x.label} class=${`stat${x.kind ? ` ${x.kind}` : ''}`}>
+      <span>${x.label}</span><b>${x.value}${x.unit ? html`<small>${x.unit}</small>` : null}</b><em>${x.note}</em></div>`)}</div>
+    <div class="status-pics">
+      ${running ? html`<figure><${Pose} st=${st} live=${running} /><figcaption>Tư thế</figcaption></figure>` : null}
+      ${tof.state === 'ready' ? html`<figure><${TofGrid} tof=${tof} /><figcaption>Bản đồ ToF</figcaption></figure>` : null}
+    </div>
   </section>`;
 }
 
@@ -228,6 +248,15 @@ function Tiles({ st, live, cam, tof }) {
 
 const TABS = [['', 'Tổng quan'], ['action', 'Action'], ['servo', 'Servo'], ['diary', 'Nhật ký'], ['vosk', 'Vosk'], ['config', 'Config']];         // [phần sau dấu # trên thanh địa chỉ, tên]
 const tabNow = () => { const t = location.hash.replace(/^#\/?/, ''); return TABS.some(([id]) => id === t) ? t : ''; };
+
+// Điện thoại cầm dọc; cùng mốc 900 px với overview.css. Nằm ngang thì ô hình bè ra, phủ kín lại mất nhiều
+const SMALL = window.matchMedia('(max-width: 900px) and (orientation: portrait)');
+function useSmall() {
+  const [small, setSmall] = useState(SMALL.matches);
+  useEffect(() => { const f = () => setSmall(SMALL.matches); SMALL.addEventListener('change', f); return () => SMALL.removeEventListener('change', f); }, []);
+  return small;
+}
+const UP = ['policy', 'walking', 'skill'];
 
 function Login({ onDone }) {
   const [pw, setPw] = useState(''), [err, setErr] = useState(null), [busy, setBusy] = useState(false);
@@ -247,6 +276,7 @@ function Overview({ onAuth }) {
   const [st, setSt] = useState(null), [at, setAt] = useState(0), [duck, setDuck] = useState(null);
   const [conn, setConn] = useState('connecting'), [now, setNow] = useState(performance.now());
   const [fitChoice, setFit] = useState(null), [tab, setTab] = useState(tabNow);
+  const [details, setDetails] = useState(false), [manual, setManual] = useState(false);
   const home = tab === '';
   // rời Tổng quan: camera còn chạy CAMERA_LINGER_MS (hình ẩn đi), quay lại trong lúc đó là có hình ngay
   const [camOn, setCamOn] = useState(home);
@@ -255,9 +285,10 @@ function Overview({ onAuth }) {
     const t = setTimeout(() => setCamOn(false), CAMERA_LINGER_MS);
     return () => clearTimeout(t);
   }, [home]);
-  const cam = useCamera(video, home || camOn), tof = useTof(home);
-  // Hình dọc (xoay 90/270) mà phủ kín màn hình ngang thì mất khoảng 2/3 hình: mặc định hiện trọn
-  const fit = fitChoice ?? [90, 270].includes(cam.metadata?.rotate);
+  const cam = useCamera(video, home || camOn), tof = useTof(home && details), small = useSmall();
+  // Hình dọc (xoay 90/270) mà phủ kín màn hình ngang thì mất khoảng 2/3 hình: mặc định hiện trọn.
+  // Ô hình trên điện thoại gần vuông, phủ kín chỉ mất một ít trên dưới mà hình to hơn hẳn
+  const fit = fitChoice ?? (!small && [90, 270].includes(cam.metadata?.rotate));
   useEffect(() => {
     const off = link.on((m) => {
       if (m.t === '_status') { setConn(m.status); if (m.status === 'auth') onAuth(); }
@@ -275,20 +306,23 @@ function Overview({ onAuth }) {
   const running = live && st.posture !== 'absent';
   const name = duck?.label || 'Microduck';
   useEffect(() => { document.title = name; }, [name]);
-  return html`<main class="view">
-    ${home || camOn ? html`<${CameraView} video=${setVideo} cam=${cam} fit=${fit} hidden=${!home} />` : null}
+  const list = stats({ st, live, cam: home || camOn ? cam : { state: 'stopped' }, tof });
+  const up = running && UP.includes(st.posture), pad = live && st.pad?.known ? (st.pad.connected ? `Tay cầm: ${st.pad.name || 'đã nối'}` : 'Tay cầm: chưa nối') : '';
+  const posture = !open ? 'Đang nối lại…' : !live ? 'Chưa có số liệu' : POSTURE[st.posture] || 'Không rõ tư thế';
+  const toggleDetails = () => { if (home) setDetails(!details); else { setDetails(true); location.hash = '#/'; } };
+  return html`<main class=${`view${home ? ' home' : ''}`}>
+    ${home || camOn ? html`<${CameraView} video=${setVideo} cam=${cam} fit=${fit} hidden=${!home} onFit=${() => setFit(!fit)} />` : null}
     <header class="top">
-      <div class="who"><i class=${running ? 'ok' : 'off'}></i><b>${name}</b>
-        <span>${!open ? 'Đang nối lại…' : !live ? 'Chưa có số liệu' : POSTURE[st.posture] || 'Không rõ tư thế'}</span></div>
+      <${StatusButton} name=${name} posture=${posture} running=${running} sum=${live ? summary(list) : {}} open=${home && details} onToggle=${toggleDetails} />
       <nav class="tabs" aria-label="Trang">${TABS.map(([id, text]) => html`<a key=${id} href=${`#/${id}`} aria-current=${id === tab ? 'page' : null}>${text}</a>`)}</nav>
-      <div class="acts">
-        ${home && cam.state === 'playing' ? html`<button class="glass" onClick=${() => setFit(!fit)}>${fit ? 'Phủ kín' : 'Hiện trọn hình'}</button>` : null}
-        <${StopButton} st=${st} open=${open} /></div>
+      <${StopButton} st=${st} open=${open} />
     </header>
     ${tab === 'config' ? html`<${Config} st=${st} live=${running} onAuth=${onAuth} />` : tab === 'diary' ? html`<${Diary} onAuth=${onAuth} />` : tab === 'vosk' ? html`<${Vosk} onAuth=${onAuth} />` : tab === 'action' ? html`<${Action} st=${st} live=${running} onAuth=${onAuth} />` : tab === 'servo' ? html`<${Servos} st=${st} live=${running} onAuth=${onAuth} />` : html`
-      <${Pose} st=${st} live=${running} />
-      ${tof.state === 'ready' ? html`<${TofGrid} tof=${tof} />` : null}
-      <${Tiles} st=${st} live=${live} cam=${cam} tof=${tof} />`}
+      ${details ? html`<${StatusPanel} list=${list} st=${st} running=${running} tof=${tof} />` : null}
+      <div class="drive"><${Move} st=${st} live=${running} pad=${pad} onDrive=${setManual} /></div>
+      <div class="quick">
+        <${Follow} st=${st} live=${running} up=${up} manual=${manual} camera=${cam.state} onAuth=${onAuth} />
+        <${QuickActions} st=${st} live=${running} /></div>`}
   </main>`;
 }
 

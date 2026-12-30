@@ -18,7 +18,7 @@ function Row({ label, note, busy, error, children }) {
     <span class=${error ? 'row-error' : ''} role=${error ? 'alert' : null}>${error || busy || note}</span></div>${children}</div>`;
 }
 
-const Switch = ({ label, on, disabled, onChange }) => html`<button type="button" class="switch" role="switch" aria-checked=${on === true}
+export const Switch = ({ label, on, disabled, onChange }) => html`<button type="button" class="switch" role="switch" aria-checked=${on === true}
   aria-label=${label} disabled=${disabled || typeof on !== 'boolean'} onClick=${() => onChange(!on)}><i></i></button>`;
 
 const Choice = ({ label, value, options, disabled, onChange }) => html`<div class="choice" role="group" aria-label=${label}>${options.map(([v, text]) =>
@@ -106,7 +106,7 @@ export function Config({ st, live, onAuth }) {
     <h2>Follow</h2>
     <${Row} label="Follow" note=${followNote(values, power.camera)} ...${row('follow.enabled')}>
       <${Switch} label="Follow" on=${values['follow.enabled']} disabled=${!!busy || (!values['follow.enabled'] && power.camera === false)} onChange=${set('follow.enabled', 'Đang đổi…')} /><//>
-    <${Row} label="Bám theo" note="Chỉ đầu quay theo, chân gãy nên không đi" ...${row('follow.target')}>
+    <${Row} label="Bám theo" note="Đầu quay theo; vịt đang đứng thì đi theo luôn" ...${row('follow.target')}>
       <${Choice} label="Bám theo" value=${values['follow.target']} options=${TARGET} disabled=${!!busy} onChange=${set('follow.target', 'Đang đổi…')} /><//>
     <${Row} label="Nhận diện mỗi giây" note="Càng nhiều đầu quay càng mượt nhưng càng nóng" ...${row('follow.track_hz')}>
       <${Choice} label="Nhận diện mỗi giây" value=${values['follow.track_hz']} options=${RATE} disabled=${!!busy} onChange=${set('follow.track_hz', 'Đang đổi…')} /><//>

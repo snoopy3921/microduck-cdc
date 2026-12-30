@@ -216,6 +216,22 @@ pub fn compose(state: &Latest, health: &Latest) -> Value {
         "imu": {"status": imu_status(h)},
         "cpu": cpu,
         "pad": {"known": false},
+        "follow": follow(&s["follow"]),
+    })
+}
+
+/// What the page says about Follow: null while `[follow]` is off.
+fn follow(f: &Value) -> Value {
+    if f.is_null() {
+        return Value::Null;
+    }
+    let xy = |i: usize| f.pointer(&format!("/target_m/{i}")).and_then(Value::as_f64);
+    json!({
+        "id": f.get("id"),
+        "target": f.get("target"),
+        "distance_m": xy(0).zip(xy(1)).map(|(x, y)| x.hypot(y)),
+        "age_ms": f.get("age_ms"),
+        "blocked": f.get("blocked").and_then(Value::as_bool).unwrap_or(false),
     })
 }
 
@@ -273,10 +289,20 @@ fn board(h: Option<&Value>) -> Value {
 
 #[cfg(test)]
 mod tests {
-    use super::vietnamese;
+    use super::{follow, vietnamese};
+    use serde_json::{Value, json};
 
     fn has_chinese(s: &str) -> bool {
         s.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c))
+    }
+
+    #[test]
+    fn follow_off_is_null_and_on_says_how_far() {
+        assert_eq!(follow(&Value::Null), Value::Null);
+        let f = follow(&json!({"camera": "looking", "id": "locked", "target": "person", "target_m": [0.6, 0.8], "age_ms": 40}));
+        assert_eq!(f["distance_m"], json!(1.0));
+        assert_eq!((&f["id"], &f["blocked"]), (&json!("locked"), &json!(false)));
+        assert!(!follow(&json!({"camera": "off"})).is_null());
     }
 
     #[test]

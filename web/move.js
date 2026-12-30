@@ -1,4 +1,4 @@
-// Lái vịt bằng 4 phím mũi tên (hoặc bấm giữ các nút trên màn hình): một ô trong hàng số liệu của Tổng quan, kèm trạng thái tay cầm.
+// Lái vịt bằng 4 phím mũi tên (hoặc bấm giữ các nút trên màn hình): một ô ở Tổng quan, kèm trạng thái tay cầm.
 // ↑ đi tới, ↓ lùi, ← quay trái, → quay phải, giữ R (hoặc ») để chạy.
 // Đang giữ phím: gửi lệnh move { vx, vy, vyaw } 10 lần/giây; buông hết: gửi stop. robotd tự dừng nếu
 // lâu không có lệnh, và duck-web gửi stop khi trang đóng giữa chừng.
@@ -12,9 +12,10 @@ const BUTTONS = [['KeyR', '»', 'Chạy'], ['ArrowUp', '↑', 'Đi tới'], ['Ar
 const SEND_MS = 100, KEY_STALE_MS = 1000;
 const DRIVING = ['policy', 'walking'];
 
-export function Move({ st, live, pad }) {
+export function Move({ st, live, pad, onDrive }) {
   const [held, setHeld] = useState([]);
   const [note, setNote] = useState(null);
+  useEffect(() => onDrive?.(held.length > 0), [held.length > 0]);       // Follow nhường chân khi đang lái
   const S = useRef({ keys: new Map(), pointer: new Set(), timer: null, moving: false, alive: true, usable: false }).current;
   const posture = live ? st?.posture : null;
   const driving = DRIVING.includes(posture);
@@ -97,10 +98,9 @@ export function Move({ st, live, pad }) {
 
   const state = !live ? 'Chưa có số liệu từ vịt' : driving ? 'Đang giữ thăng bằng, lái được'
     : posture === 'limp' ? 'Vịt đang thả lỏng' : 'Vịt chưa giữ thăng bằng';
-  const n = (v) => String(v).replace('.', ',');
-  return html`<section class="tile mv-tile" aria-label="Lái">
-    <span class="label">Lái <span class="mv-padstate">${pad}</span></span>
+  return html`<section class="card mv" aria-label="Lái">
+    <div class="mv-head"><h2>Lái</h2><span>${pad}</span></div>
     <div class="mv-pad">${BUTTONS.map(btn)}</div>
-    <span class=${`note${note?.bad ? ' mv-bad' : ''}`} role="status">${note?.text || (S.usable ? 'Phím ↑ ↓ ← →, R để chạy' : state)}</span>
+    <p class=${note?.bad ? 'bad' : ''} role="status">${note?.text || (S.usable ? html`Bấm giữ để đi<span class="keys-only">, hoặc phím ↑ ↓ ← →, R để chạy</span>` : state)}</p>
   </section>`;
 }

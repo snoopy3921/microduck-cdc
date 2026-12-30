@@ -88,7 +88,7 @@ function Duck({ joints, picked, onPick }) {
 }
 
 function Detail({ s }) {
-  if (!s) return html`<p class="sv-hint">Bấm vào một khớp trên vịt hoặc một ô bên phải để xem chi tiết. Kéo để xoay vịt.</p>`;
+  if (!s) return html`<p class="sv-hint">Bấm vào một khớp trên vịt hoặc một ô số liệu để xem chi tiết. Kéo để xoay vịt.</p>`;
   const r = s.row || {};
   const facts = [['Góc', `${num(s.deg, 1)}°`], ['Giới hạn', `${num(s.min)}° … ${num(s.max)}°`], ['Nhiệt độ', `${num(r.temp)} °C`], ['Điện áp', `${num(r.volt, 1)} V`],
     ['Tải', num(r.load)], ['Số đọc thô', num(r.raw)], ['Mất tín hiệu', isNum(r.comm?.missed) ? `${r.comm.missed} lần từ lúc bật` : '—'],
