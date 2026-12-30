@@ -3815,6 +3815,10 @@ pub struct SeenObject {
     /// it is *nearer* than `foot_ray` lands, never farther.
     #[serde(default, skip_serializing_if = "not")]
     pub clipped: bool,
+    /// What a person looks like, a re-ID network's vector scaled to ±127: two of one person point
+    /// nearly the same way. Only on some looks, and only from a `detectd` that has the model.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub looks: Vec<i8>,
 }
 
 /// One look's answer, the params of [`method::MEDIA_DETECTED`]. (v71)
@@ -3882,6 +3886,22 @@ pub struct FollowState {
     /// the policy's head falls short.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub head_trim_deg: Option<[f64; 2]>,
+    /// Something is in the way: where it heads instead of at the target, degrees off ahead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avoiding_deg: Option<f64>,
+    /// Something is in the way and no direction is clear: it stands.
+    #[serde(default, skip_serializing_if = "not")]
+    pub blocked: bool,
+    /// Whether it knows whom it follows: `looking` (at somebody, before following), `locked`,
+    /// `waiting` (for one lost), `nobody`. Absent with `[follow] id_look_s` 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// How much the target, and the likest other person, looked like the one remembered, 0-1, on
+    /// the last look that could tell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id_same: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id_other: Option<f64>,
     /// The head is following the target this tick.
     #[serde(default, skip_serializing_if = "not")]
     pub head: bool,

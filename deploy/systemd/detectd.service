@@ -12,7 +12,9 @@ RuntimeDirectory=detectd
 # The person model cut before its DFL (firmware/detectd/tools/cut_head.py, MMSE INT8 on frames from the
 # duck's camera): every layer on the NPU, ~17 ms a look against ~26 for the whole-head export. Not in the
 # repo (a build product of Pollen's AGPL model); detectd.sh install MODEL=... puts it here.
-ExecStart=/opt/robot/microduck-cdc/detectd/current/detectd --model /opt/robot/microduck-cdc/detectd/models/person-cut-mmse.rknn
+# --reid: OSNet x0.25 trained on MSMT17 (MIT, KaiyangZhou/deep-person-reid; ONNX from HF anriha/osnet_x0_25_msmt17), INT8,
+# ~7 ms a person: who is who, for [follow] id_look_s. detectd.sh install REID=... puts it here; without it detectd runs on.
+ExecStart=/opt/robot/microduck-cdc/detectd/current/detectd --model /opt/robot/microduck-cdc/detectd/models/person-cut-mmse.rknn --reid /opt/robot/microduck-cdc/detectd/models/reid-osnet-x025.rknn
 Restart=on-failure
 RestartSec=2
 

@@ -1097,8 +1097,38 @@ pub const REGISTRY: &[Entry] = &[
         Kind::Float,
         "How much of the target's own motion round the robot the trunk turns with, 0-1",
     ),
+    entry(
+        "follow.avoid",
+        Kind::Bool,
+        "Walk round what the head ToF sees in the way; stop with no way round",
+    ),
+    entry(
+        "follow.id_look_s",
+        Kind::Float,
+        "How long a person is looked at before they are followed, s; 0 follows at once",
+    ),
+    entry(
+        "follow.id_wait_s",
+        Kind::Float,
+        "How long one lost is waited for before the next person will do, s",
+    ),
+    entry(
+        "follow.id_same",
+        Kind::Float,
+        "How alike two looks of one person are at least, 0-1",
+    ),
     entry("follow.vx_max", Kind::Float, "Fastest forward speed, m/s"),
     entry("follow.vyaw_max", Kind::Float, "Fastest turn, rad/s"),
+    entry(
+        "follow.pull_deg",
+        Kind::Float,
+        "Head this far off ahead, degrees: the legs stop walking and turn it back to the middle; 0 never",
+    ),
+    entry(
+        "follow.vyaw_pull",
+        Kind::Float,
+        "Fastest turn while pulling the head back to the middle, rad/s",
+    ),
     entry(
         "follow.floor_offset_m",
         Kind::Float,

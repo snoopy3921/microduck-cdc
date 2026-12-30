@@ -83,6 +83,36 @@ pub fn to_input(nv12: &[u8], stride: usize, lb: &Letterbox, out: &mut [u8]) {
     }
 }
 
+/// A box of the model's input, stretched to `w`×`h` RGB (bilinear): what the re-ID model looks at.
+/// `None` for one too small to tell anybody by.
+pub fn crop(input: &[u8], side: usize, b: &[f64; 4], w: usize, h: usize) -> Option<Vec<u8>> {
+    let max = side as f64;
+    let [x0, y0, x1, y1] = b.map(|v| v.clamp(0.0, max));
+    let (bw, bh) = (x1 - x0, y1 - y0);
+    if bw < 16.0 || bh < 40.0 {
+        return None;
+    }
+    let step = |i: usize, n: usize, from: f64, len: f64| {
+        let v = (from + (i as f64 + 0.5) * len / n as f64 - 0.5).clamp(0.0, max - 1.0);
+        let a = v.floor() as usize;
+        (a, (a + 1).min(side - 1), ((v - v.floor()) * 256.0) as u32)
+    };
+    let xs: Vec<_> = (0..w).map(|i| step(i, w, x0, bw)).collect();
+    let mut out = Vec::with_capacity(w * h * 3);
+    for iy in 0..h {
+        let (ya, yb, fy) = step(iy, h, y0, bh);
+        for &(xa, xb, fx) in &xs {
+            for c in 0..3 {
+                let at = |x: usize, y: usize| input[(y * side + x) * 3 + c] as u32;
+                let top = at(xa, ya) * (256 - fx) + at(xb, ya) * fx;
+                let bottom = at(xa, yb) * (256 - fx) + at(xb, yb) * fx;
+                out.push(((top * (256 - fy) + bottom * fy) >> 16) as u8);
+            }
+        }
+    }
+    Some(out)
+}
+
 /// Mean luma of a picture, every 4th pixel of every 4th row: what exposure is steered by.
 pub fn mean_luma(nv12: &[u8], stride: usize, w: usize, h: usize) -> f64 {
     let (mut sum, mut n) = (0u64, 0u64);
@@ -275,6 +305,24 @@ pub fn ray(intr: &CameraIntrinsics, u: f64, v: f64) -> [f64; 2] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_crop_is_the_box_stretched() {
+        // Left half dark, right half bright, in the box's own coordinates.
+        let side = 64;
+        let mut img = vec![7u8; side * side * 3];
+        for y in 10..60 {
+            for x in 20..40 {
+                let v = if x < 30 { 50 } else { 200 };
+                img[(y * side + x) * 3..][..3].copy_from_slice(&[v, v, v]);
+            }
+        }
+        let c = crop(&img, side, &[20.0, 10.0, 40.0, 60.0], 40, 100).unwrap();
+        assert_eq!(c.len(), 40 * 100 * 3);
+        let at = |x: usize, y: usize| c[(y * 40 + x) * 3];
+        assert_eq!((at(5, 50), at(35, 50)), (50, 200));
+        assert!(crop(&img, side, &[20.0, 10.0, 30.0, 60.0], 40, 100).is_none(), "too narrow to tell");
+    }
 
     #[test]
     fn rays_match_what_mediad_sent_for_the_same_box() {

@@ -26,6 +26,7 @@ mod emotion;
 mod feetech_commissioning;
 mod feetech_read_only;
 mod follow;
+mod follow_id;
 mod head_imu;
 mod home_start;
 mod idle_head;
@@ -3857,6 +3858,11 @@ async fn control_loop<T: RobotIo>(
                 .flatten()
             {
                 let mut block = drive.state;
+                if drive.locked
+                    && let Some(voice) = voice.as_mut()
+                {
+                    voice.play("chirp", false);
+                }
                 let client_twist = snapshot.twist_age
                     < Duration::from_millis(params.safety.deadman_ms)
                     && snapshot.command.twist.iter().any(|v| *v != 0.0);
