@@ -21,7 +21,7 @@
 - [Headstand skill](headstand-skill.md) — 12-30 HSB 23749 on the duck (rocking-head training, sim 3/256 falls vs 201), untested; rollback 3d98c660
 - [Boot speed](boot-speed.md) — 12-28 timeline (kernel @12.2 s, robotd ~26 s), silent UART2 idbloader on the SD, aic3104/Studio fixes; U-Boot mmc-first patch ready not applied
 - [duck-web in Rust](duck-web-rust.md) — 12-28 user: our web in Rust, no more Studio; phase 1 built (firmware/duck-web, web/), port 8001; phase 2 camera/ToF/diary/vosk
-- [Camera vs 2.4 GHz Wi-Fi](camera-wifi-interference.md) — 12-28 MIPI errors = Wi-Fi interference, not the cable; duck on Kibot 5G now
+- [Camera vs 2.4 GHz Wi-Fi](camera-wifi-interference.md) — 12-28 MIPI errors = Wi-Fi interference, not the cable; duck on <wifi-5g> now
 - [walk7h follow run](walk7h-follow-run.md) — 12-29 head-anywhere walk runs + sim results; head stuck because deployment-runtime.json zeroes head ranges; yanke twist clamps
 - [detectd + cut person model](detectd-person-cut.md) — 12-29 Follow on our ISP-self-path detector, YOLO11 cut before DFL (MMSE), 30 Hz, smooth_s (gone 12-29 eve, see follow-kalman); failed install falls back to stock robotd
 - [Follow Kalman rework](follow-kalman.md) — 12-29 eve user's 4 decisions (Kalman, centred, ToF+back, vx 0.3), deployed untested; follow_report.py

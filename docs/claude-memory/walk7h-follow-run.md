@@ -4,7 +4,6 @@ description: "2026-12-29 walk7h/7hc/7hb(t) head-anywhere walk runs, sim results,
 metadata:
   node_type: memory
   type: project
-  originSessionId: acfccd93-9d5d-4182-b71f-7e9acf8a8699
   modified: 2026-12-28T21:33:32.356Z
 ---
 

@@ -4,7 +4,6 @@ description: "Voice control (12-28): duck-voice always listening, \"vịt ơi\" 
 metadata:
   node_type: memory
   type: project
-  originSessionId: acfccd93-9d5d-4182-b71f-7e9acf8a8699
   modified: 2026-12-27T18:34:58.945Z
 ---
 

@@ -4,7 +4,6 @@ description: "2026-12-23 one-network walk+stand+getup training on the 5080 (both
 metadata:
   node_type: memory
   type: project
-  originSessionId: acfccd93-9d5d-4182-b71f-7e9acf8a8699
   modified: 2026-12-23T16:53:11.179Z
 ---
 
@@ -15,7 +14,7 @@ Sim-vs-real findings (real get-up 2026-12-23, microduck-cdc-train/_local/getup/t
 - twin_view.py on the laptop runs sim at ~28 steps/s, not 50: don't judge speed from it; use sim_vs_real.py offline.
 - Real shakes ~5 Hz once upright; sim matches only with 40 ms command lag + obs lag (hence steady/obs_lag on).
 
-Task Mjlab-VelStand-Flat-Backlash-MicroDuck-HD1910 (training/src/.../microduck_hd1910_velstand_env_cfg.py). Actor-only init from logs/rsl_rl/microduck_hd1910_velstand/getup_v1/model_11749.pt (decided from the checkpoint file: critic mismatch). 5080 dir /mnt/hdd/users/huynng2/microduck-cdc, launcher _local/run_standup.sh with TASK=..., `--gpu-ids all`, logs _local/<run>.log. Kill a run by its process group (setsid).
+Task Mjlab-VelStand-Flat-Backlash-MicroDuck-HD1910 (training/src/.../microduck_hd1910_velstand_env_cfg.py). Actor-only init from logs/rsl_rl/microduck_hd1910_velstand/getup_v1/model_11749.pt (decided from the checkpoint file: critic mismatch). 5080 dir /mnt/hdd/users/<user>/microduck-cdc, launcher _local/run_standup.sh with TASK=..., `--gpu-ids all`, logs _local/<run>.log. Kill a run by its process group (setsid).
 
 Why runs lost the get-up (all fixed in code 2026-12-23 ~23:50):
 1. velstand_v1init (stock schedule): get-up practised too late. Fix: early_getup (prone starts + bounty from iter 0).
