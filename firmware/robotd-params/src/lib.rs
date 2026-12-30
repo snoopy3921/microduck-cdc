@@ -1774,8 +1774,28 @@ pub struct FollowParams {
     pub duck_veto: f64,
     /// Forward speed per metre of distance left, 1/s.
     pub k_dist: f64,
-    /// Turn rate per radian of bearing, 1/s.
+    /// The outer loop: turn rate per radian the head has to look off ahead, 1/s.
     pub k_yaw: f64,
+    /// The inner loop: how fast what the head misses the target by is added to its command, 1/s.
+    /// The policy's head goes only part of the way it is told. 0 leaves it at that.
+    pub k_head: f64,
+    /// How much of the target's own motion round the robot the trunk turns with, 0-1, before the
+    /// head is off ahead at all. 0 waits for the head.
+    pub turn_lead: f64,
+    /// The head this far off ahead, degrees, the legs stop walking and turn at up to `vyaw_pull`
+    /// until it is back in the middle. 0 never does.
+    pub pull_deg: f64,
+    /// Fastest turn while pulling the head back, rad/s.
+    pub vyaw_pull: f64,
+    /// Walk round what the head ToF sees in the way, and stop when there is no way round.
+    pub avoid: bool,
+    /// How long a person is looked at before they are followed, seconds, and again when they come
+    /// back into view: their looks (`detectd`'s re-ID) are remembered. 0 follows at once, whoever.
+    pub id_look_s: f64,
+    /// How long one lost is waited for before the next person will do, seconds.
+    pub id_wait_s: f64,
+    /// How alike two looks of one person are at least, 0-1.
+    pub id_same: f64,
     /// Fastest forward speed, m/s.
     pub vx_max: f64,
     /// Fastest turn, rad/s.
@@ -1808,7 +1828,15 @@ impl Default for FollowParams {
             max_range_m: 3.0,
             duck_veto: 0.5,
             k_dist: 1.0,
-            k_yaw: 1.5,
+            k_yaw: 1.2,
+            k_head: 1.5,
+            turn_lead: 0.7,
+            pull_deg: 0.0,
+            vyaw_pull: 2.0,
+            avoid: true,
+            id_look_s: 0.0,
+            id_wait_s: 5.0,
+            id_same: 0.6,
             vx_max: 0.2,
             vyaw_max: 0.8,
             floor_offset_m: 0.0,
@@ -1857,6 +1885,7 @@ impl FollowParams {
             ("k_yaw", self.k_yaw),
             ("vx_max", self.vx_max),
             ("vyaw_max", self.vyaw_max),
+            ("vyaw_pull", self.vyaw_pull),
         ] {
             if !positive(v) {
                 return Some((key, "must be above 0"));
@@ -1870,6 +1899,23 @@ impl FollowParams {
         }
         if !self.lead_ms.is_finite() || !(0.0..=1000.0).contains(&self.lead_ms) {
             return Some(("lead_ms", "must be between 0 and 1000"));
+        }
+        if !self.k_head.is_finite() || !(0.0..=5.0).contains(&self.k_head) {
+            return Some(("k_head", "must be between 0 and 5"));
+        }
+        for (name, v) in [("id_look_s", self.id_look_s), ("id_wait_s", self.id_wait_s)] {
+            if !v.is_finite() || !(0.0..=60.0).contains(&v) {
+                return Some((name, "must be between 0 and 60"));
+            }
+        }
+        if !self.id_same.is_finite() || !(0.0..=1.0).contains(&self.id_same) {
+            return Some(("id_same", "must be between 0 and 1"));
+        }
+        if !self.turn_lead.is_finite() || !(0.0..=1.0).contains(&self.turn_lead) {
+            return Some(("turn_lead", "must be between 0 and 1"));
+        }
+        if !self.pull_deg.is_finite() || !(0.0..=170.0).contains(&self.pull_deg) {
+            return Some(("pull_deg", "must be between 0 and 170"));
         }
         if !self.vx_back_max.is_finite() || !(0.0..=0.5).contains(&self.vx_back_max) {
             return Some(("vx_back_max", "must be between 0 and 0.5"));

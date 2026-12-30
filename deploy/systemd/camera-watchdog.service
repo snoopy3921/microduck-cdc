@@ -1,0 +1,12 @@
+[Unit]
+Description=Microduck: restart the camera when the ISP stops delivering pictures
+After=mediad.service detectd.service
+
+[Service]
+ExecStart=/opt/robot/microduck-cdc/camera-watchdog
+Restart=always
+RestartSec=5
+Nice=10
+
+[Install]
+WantedBy=multi-user.target

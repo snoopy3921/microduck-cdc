@@ -184,6 +184,8 @@ pub struct Sound {
     ride: Ride,
     /// Sounds that started playing, for the vet book's chatterbox count.
     played: u64,
+    /// The beak's side of the one-shot that is playing: it opens with the quack.
+    beak: Option<Beak>,
     /// Bank missing is logged once, not per press.
     warned_missing: bool,
     /// The live parameters of whatever the writer thread is rendering — a theremin's pitch, or a
@@ -207,6 +209,7 @@ impl Sound {
             wheee_held: Arc::new(AtomicBool::new(false)),
             ride: Ride::Off,
             played: 0,
+            beak: None,
             warned_missing: false,
             live: None,
             singing: None,
@@ -251,6 +254,7 @@ impl Sound {
             live.playing.store(false, Ordering::Relaxed);
         }
         self.singing = None;
+        self.beak = None;
         self.ride = Ride::Off;
         if let Some(mut child) = self.child.take()
             && let Ok(None) = child.try_wait()
@@ -314,6 +318,7 @@ impl Sound {
         // Which file, not only which tag: the bank holds several of each, picked at random.
         tracing::info!(tag, wav = %wav.display(), "playing");
         self.spawn(&wav, blocking);
+        self.beak = Beak::of(&wav);
     }
 
     /// Play the bank's `nth` `tag` wav by name (counting from 0, wrapping round a short bank),
@@ -324,6 +329,18 @@ impl Sound {
         if !files.is_empty() {
             let wav = files.swap_remove(nth % files.len());
             self.play_file(&wav);
+            if self.ride == Ride::Off {
+                self.beak = Beak::of(&wav);
+            }
+        }
+    }
+
+    /// How far the sound being played opens the beak, 0..1. An emotion's sound opens nothing
+    /// here (its keyframes move the beak), nor do the theremin and the chorale (the loop does).
+    pub fn beak(&self) -> f64 {
+        match self.ride {
+            Ride::Riding | Ride::Landing => BEAK_RIDE,
+            _ => self.beak.as_ref().map_or(0.0, |b| b.open(b.since.elapsed())),
         }
     }
 
@@ -921,9 +938,89 @@ fn read_wav_pcm(path: &Path) -> Option<(u32, Vec<u8>)> {
     None
 }
 
+/// One loudness value per this much sound: the control loop's own period.
+const BEAK_FRAME: Duration = Duration::from_millis(20);
+/// The beak stays at the loudest it heard for this long. A chirp is 0.1 s, over before the servo
+/// has gone anywhere; held this long it is seen to open.
+const BEAK_HOLD: usize = 7;
+/// Under this share of the sound's peak the beak is shut: the tail of a quack is not a quack.
+const BEAK_GATE: f64 = 0.35;
+/// The opening for as long as a wheee lasts.
+const BEAK_RIDE: f64 = 0.7;
+
+/// The loudness of a wav, played back as a beak opening.
+struct Beak {
+    since: Instant,
+    /// Loudness per [`BEAK_FRAME`], as a share of the sound's peak.
+    level: Vec<f64>,
+}
+
+impl Beak {
+    fn of(wav: &Path) -> Option<Self> {
+        let (rate, pcm) = read_wav_pcm(wav)?;
+        let frame = (rate as usize * BEAK_FRAME.as_millis() as usize / 1000).max(1) * 2;
+        let mut level: Vec<f64> = pcm
+            .chunks(frame)
+            .map(|c| {
+                let sum: f64 = c
+                    .chunks_exact(2)
+                    .map(|s| f64::from(i16::from_le_bytes([s[0], s[1]])).powi(2))
+                    .sum();
+                (sum / (c.len() / 2).max(1) as f64).sqrt()
+            })
+            .collect();
+        let peak = level.iter().copied().fold(0.0, f64::max);
+        if peak < 1.0 {
+            return None;
+        }
+        level.iter_mut().for_each(|v| *v /= peak);
+        Some(Self {
+            since: Instant::now(),
+            level,
+        })
+    }
+
+    fn open(&self, at: Duration) -> f64 {
+        let now = (at.as_millis() / BEAK_FRAME.as_millis()) as usize;
+        let from = now.saturating_sub(BEAK_HOLD);
+        let heard = self.level.iter().take(now + 1).skip(from);
+        let level = heard.copied().fold(0.0, f64::max);
+        if level < BEAK_GATE { 0.0 } else { level }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The beak opens with a quack, stays open long enough to be seen, and shuts after it.
+    #[test]
+    fn the_beak_opens_with_a_sound_and_shuts_after_it() {
+        // 0.1 s loud, then 0.2 s of quiet tail
+        let level = [vec![1.0; 5], vec![0.2; 10]].concat();
+        let beak = Beak {
+            since: Instant::now(),
+            level,
+        };
+        let at = |ms| beak.open(Duration::from_millis(ms));
+        assert_eq!(at(0), 1.0);
+        assert_eq!(at(200), 1.0, "held past the sound");
+        assert_eq!(at(260), 0.0, "the tail does not hold it open");
+        assert_eq!(at(60_000), 0.0);
+    }
+
+    #[test]
+    fn a_silent_or_missing_wav_moves_no_beak() {
+        let dir = std::env::temp_dir().join(format!("sound-beak-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let wav = dir.join("a.wav");
+        sounds::to_wav(&[0.0; 4800], &wav).unwrap();
+        assert!(Beak::of(&wav).is_none());
+        sounds::to_wav(&[0.5; 4800], &wav).unwrap();
+        assert_eq!(Beak::of(&wav).unwrap().open(Duration::ZERO), 1.0);
+        std::fs::remove_dir_all(&dir).ok();
+        assert!(Beak::of(&wav).is_none());
+    }
 
     /// The RIFF walk must read back what the `sounds` crate writes — the two halves of the
     /// wheee pipeline meet at this file format.

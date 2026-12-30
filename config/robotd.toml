@@ -117,7 +117,9 @@
 # 12-27 21:30 walk6r3 16996 (walk6r2 + calm run: lower jerk slack, clearance + lean penalties when running; contract ±0.6) in walk and stand_test (user: "nạp"), after the zero re-tune. walk6r2 14997 was b868939d9fcfb25ca26fe63530040434.
 # 12-29 walk7hbt 27994 (head anywhere for Follow, back 0.4, turn 2.0/1.0, head jerk cost; pack with the trained head and twist ranges) in walk and stand_test (user: deploy when the duck is up). walk6r3 16996 was 0ca3e7b00eae10f75e1b3cc1b6b0db3d.
 # 12-29 walk7hg2 30993 (walk7hbt + strong gaze_steady cost: the "chicken head", camera turns 24 % less in sim, turn 1.0 -> 0.74) in walk and stand_test (user: "nạp thử 1."). walk7hbt 27994 was e4048556b02336fbf984cff90b489c37.
-"walk" = "/opt/robot/microduck-cdc/models/65c0cf6d413bff6cc4dc116614fe68db/policy.onnx"
+# 12-29 23:25 back to walk7hbt 27994 in walk and stand_test (user: "trước hôm nay có bản đầu êm á, nạp lại bản đó đi, t thấy chạy nhanh hơn"). walk7hg2 30993 was 65c0cf6d413bff6cc4dc116614fe68db.
+# 12-30 walk7i 33992 (walk7hg2 + neck 12 deg back, heavier beak, walk and turn combined) in walk and stand_test (user: "nạp cả 2 đi", knowing its sim get-up check failed: sitting 82.8 %, tumbled 93 %). walk7hbt 27994 was e4048556b02336fbf984cff90b489c37.
+"walk" = "/opt/robot/microduck-cdc/models/697b3692f5e22a1f77811c49bb9b0bfd/policy.onnx"
 "sitstand" = "/opt/robot/feetech-ft5-r5/models/1c94934c6421ec72ed48079cea749668/policy.onnx"
 "stand" = "none"
 "ground_pick" = "/opt/robot/feetech-ft5-r5/models/b14e3a8b56ddbb8d2d831e727774a168/policy.onnx"
@@ -166,10 +168,10 @@
 "dpad_down" = "sit_toggle"
 
 ["audio"]
-# Speaker off: volume 0 mutes the sound chip when robotd starts. Set 1-100 to turn it on.
+# 12-30 25 (user: "t để loa 25% r á"); 0 mutes the sound chip when robotd starts.
 # "enabled" must stay true, or robotd never writes the volume and the speaker stays loud.
 "enabled" = true
-"volume" = 0
+"volume" = 25
 "greet" = false
 "device" = "plughw:aic3104"
 "bank" = "/var/lib/robot/sounds"
@@ -265,9 +267,11 @@ gain_ratio = 1.0
 # 12-28 22:35 HSLR 20750 replaces HSN 18749: on the duck HSN oscillated and fell after ~2 s, reproduced in sim with
 # observation lag (joint_vel 1-3, IMU 0-2 steps) + action lag 6-14 + the Feetech fit on neck/head (45/48 fell). HSLR is HSN
 # trained on with those lags and action_rate -0.5: same sim with lags 19/192 fell (HSL 19750 26/192), 0 without lags.
+# 12-30 HSB 23749 replaces HSLR 20750 (3d98c660..., fell after 1.4 s on the duck): trained on a head that rocks on a small bump,
+# with beak mass and zero errors. Sim with a 5 mm bump, delay and 3 deg zero errors: fell 3/256 (HSLR 201/256); walk7i up after it 99 %.
 [["policy".skill]]
 name = "headstand"
-path = "/opt/robot/microduck-cdc/models/3d98c6605270c073d893f2e156bc8ba9/policy.onnx"
+path = "/opt/robot/microduck-cdc/models/1d833f82e1d2315bc5b3748583cac5f2/policy.onnx"
 duration = 10.0
 chain = false
 command = [0.0, 0.0, 0.0]
@@ -355,7 +359,7 @@ name = "stand_test"
 # 12-27 21:30 walk6r3 16996 here too, same model as walk.
 # 12-29 walk7hbt 27994 here too, same model as walk.
 # 12-29 walk7hg2 30993 here too, same model as walk.
-path = "/opt/robot/microduck-cdc/models/65c0cf6d413bff6cc4dc116614fe68db/policy.onnx"
+path = "/opt/robot/microduck-cdc/models/697b3692f5e22a1f77811c49bb9b0bfd/policy.onnx"
 duration = 5.0
 chain = false
 command = [0.0, 0.0, 0.0]
@@ -387,7 +391,30 @@ head = true
 # 12-29 walk on (user: "h cả vịt follow dc chưa"), at most the trained speeds (walk7hbt: 0.3 forward, 1.0 half turn).
 walk = true
 vx_max = 0.3
-vyaw_max = 1.0
+vyaw_max = 1.5
+# 12-30 cascade (user: "cái đầu đưa obj về tâm đồng thời thân phải xoay"): the head centres the person and adds what it falls
+# short of to its command (k_head), the trunk turns to bring the head back to 0 (k_yaw) and with the person's own motion
+# (turn_lead). vyaw_max 1.0 -> 1.5: what walk7i trained while walking.
+k_yaw = 1.2
+k_head = 1.5
+turn_lead = 0.7
+# 12-30 (user: "80 độ thì quay bth, ra khỏi 80 độ cho chân kéo mạnh hơn để đưa về tâm"): the head 80 deg off, the legs stop
+# walking and turn on the spot at up to 2.0 (the most the model takes) until the head is back in the middle.
+pull_deg = 80.0
+vyaw_pull = 2.0
+# 12-30 (user: "fusion tof vào để nó tự né"): walk round what the head ToF sees in the way, stop with no way round.
+avoid = true
+# 12-30 (user: "phải giữ khoảng cách với target", "fusion dc cảnh với tof, match chúng cùng timestamp"): the ToF frame of the
+# picture's own moment tells the person from what stands in front; 0.40 m kept (was 0.30: shins, toes are nearer), back 0.25.
+person_stop_m = 0.4
+# 12-30 (user: "cho vịt nhìn 3s để chuyển id và lock", "mất dấu dưới 5s thì bám tiếp luôn, lâu hơn thì đứng lại, lock id
+# trong 3s khi có ng"): a person is looked at 3 s before being followed (it chirps when locked on); lost, it goes on to where
+# they were and follows on at once when it sees them within 5 s (memory_ms too), then it stands and the next one is looked at. id_same: measured on a few pictures
+# only (one person 0.77-0.96, different people 0.28-0.64).
+memory_ms = 5000
+id_look_s = 3.0
+id_wait_s = 5.0
+id_same = 0.6
 # The default 8 looks/s while tracking took the board to 99 C in a minute (with mediad and Tailscale); 2/s.
 # 12-29 searching at 8 looks/s too (user: "t ra lệnh tìm 8l/s"), fan fitted.
 # 12-29 30 looks a second (user: "tầm 30l/s ngon á"): the cut model on detectd, ~17 ms a look.
@@ -398,7 +425,7 @@ search_hz = 30.0
 # measures the distance when it has the person, and with a distance it trusts the duck backs off at up to 0.15 m/s.
 accel_mps2 = 2.0
 lead_ms = 250.0
-vx_back_max = 0.15
+vx_back_max = 0.25
 tof = true
 # 12-29 looks projected with the pose of when the picture was taken: inference (took_ms) + this.
 frame_delay_ms = 50.0

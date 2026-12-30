@@ -68,6 +68,54 @@ struct Cli {
     /// and a model of our own quantises its scores its own way.
     #[arg(long)]
     threshold: Option<f32>,
+    /// A person re-ID `.rknn` (128x256 RGB in, one vector out): some looks then say what each
+    /// person looks like. Without it, or if it will not load, none do.
+    #[arg(long)]
+    reid: Option<PathBuf>,
+}
+
+/// How often one person's looks are taken, several people's, and of how many at most: ~7 ms each.
+const LOOKS_ALONE: Duration = Duration::from_millis(250);
+const LOOKS_SEVERAL: Duration = Duration::from_millis(100);
+const LOOKS_MOST: usize = 4;
+
+/// The re-ID model and when it last ran.
+struct Reid {
+    model: rknn::Model,
+    last: Option<Instant>,
+}
+
+impl Reid {
+    fn load(path: &Path) -> Result<Self, String> {
+        let model = rknn::Model::load(path)?;
+        if model.side != 256 || model.out_shapes.len() != 1 {
+            return Err(format!("{}: a 256 high input and one output wanted", path.display()));
+        }
+        Ok(Self { model, last: None })
+    }
+
+    /// Each box's looks when it is time for some, else nothing for all of them.
+    fn looks(&mut self, input: &[u8], side: usize, dets: &[look::Det]) -> Vec<Vec<i8>> {
+        let mut out = vec![Vec::new(); dets.len()];
+        let every = if dets.len() > 1 { LOOKS_SEVERAL } else { LOOKS_ALONE };
+        if dets.is_empty() || self.last.is_some_and(|t| t.elapsed() < every) {
+            return out;
+        }
+        self.last = Some(Instant::now());
+        for (out, d) in out.iter_mut().zip(dets).take(LOOKS_MOST) {
+            let Some(mut rgb) = look::crop(input, side, &d.b, 128, 256) else { continue };
+            match self.model.infer(&mut rgb) {
+                Ok(v) => {
+                    let max = v[0].iter().fold(0.0f32, |m, x| m.max(x.abs()));
+                    if max > 0.0 {
+                        *out = v[0].iter().map(|x| (x / max * 127.0).round() as i8).collect();
+                    }
+                }
+                Err(e) => tracing::warn!(error = %e, "re-ID failed"),
+            }
+        }
+        out
+    }
 }
 
 /// What a look needs that does not change between looks.
@@ -76,6 +124,7 @@ struct Setup {
     head: look::Head,
     threshold: f32,
     intr: CameraIntrinsics,
+    reid: Option<Reid>,
 }
 
 fn setup(cli: &Cli) -> Result<Setup, String> {
@@ -104,7 +153,8 @@ fn setup(cli: &Cli) -> Result<Setup, String> {
     let model = rknn::Model::load(&model)?;
     let head = look::Head::from_shapes(&model.out_shapes)?;
     tracing::info!(threshold, fx = intr.fx, head = if matches!(head, look::Head::Cut { .. }) { "cut" } else { "whole" }, "ready");
-    Ok(Setup { model, head, threshold, intr })
+    let reid = cli.reid.as_ref().and_then(|p| Reid::load(p).inspect_err(|e| tracing::warn!(error = %e, "no re-ID")).ok());
+    Ok(Setup { model, head, threshold, intr, reid })
 }
 
 /// The self path's height for `--width`: `--height`, or the intrinsics' shape, even.
@@ -230,9 +280,14 @@ fn look_at(s: &mut Setup, cam: &Camera, frame: &v4l2::Frame, input: &mut Vec<u8>
     let prep = t.elapsed();
     let dets = detect(s, input)?;
     let [_, fh] = look::upright_frame(&s.intr).map(|v| v as f64);
+    let looks = match &mut s.reid {
+        Some(r) => r.looks(input, side, &dets),
+        None => vec![Vec::new(); dets.len()],
+    };
     let objects = dets
         .iter()
-        .map(|d| {
+        .zip(looks)
+        .map(|(d, looks)| {
             let b = look::to_upright(&d.b, &cam.lb, &s.intr);
             let mid = (b[0] + b[2]) / 2.0;
             proto::SeenObject {
@@ -242,6 +297,7 @@ fn look_at(s: &mut Setup, cam: &Camera, frame: &v4l2::Frame, input: &mut Vec<u8>
                 ray: look::ray(&s.intr, mid, (b[1] + b[3]) / 2.0),
                 foot_ray: look::ray(&s.intr, mid, b[3]),
                 clipped: b[3] >= fh * 0.985,
+                looks,
             }
         })
         .collect();
@@ -455,7 +511,7 @@ fn probe(cli: &Cli, mut s: Setup, looks: u32) -> Result<(), String> {
         println!(
             "{i:3} took {took:5.1} ms  age {age:5.1} ms  luma {luma:5.1}  setting {:?}  {}",
             cam.setting,
-            objects.iter().map(|o| format!("person {:.2} box [{:.0} {:.0} {:.0} {:.0}] foot [{:.3} {:.3}]{}", o.score, o.box_px[0], o.box_px[1], o.box_px[2], o.box_px[3], o.foot_ray[0], o.foot_ray[1], if o.clipped { " clipped" } else { "" })).collect::<Vec<_>>().join("; ")
+            objects.iter().map(|o| format!("person {:.2} box [{:.0} {:.0} {:.0} {:.0}] foot [{:.3} {:.3}]{}", o.score, o.box_px[0], o.box_px[1], o.box_px[2], o.box_px[3], o.foot_ray[0], o.foot_ray[1], if o.clipped { " clipped" } else if o.looks.is_empty() { "" } else { " looks" })).collect::<Vec<_>>().join("; ")
         );
     }
     if std::env::var_os("DETECTD_PERF").is_some() {

@@ -12,11 +12,14 @@ const SKILLS = [['crouch', 'Nhún người', 'crouch', 'Khoảng 3 giây'], ['id
   ['kick_left', 'Đá chân trái', 'kick_left', 'Chừa chỗ phía trước, vịt dễ mất thăng bằng'],
   ['kick_right', 'Đá chân phải', 'kick_right', 'Chừa chỗ phía trước, vịt dễ mất thăng bằng'],
   ['roulade', 'Lộn nhào', 'roulade', 'Đặt trên sàn mềm, trống nửa mét phía trước'],
-  ['headstand', 'Trồng cây chuối', 'headstand', 'Sàn mềm, trống nửa mét phía trước. Nhào lên đầu rồi giữ; hết giờ hoặc đổ thì walk tự đứng dậy']];
+  ['headstand', 'Trồng cây chuối', 'headstand', 'Sàn mềm, trống nửa mét phía trước. Nhào lên đầu rồi giữ; hết giờ hoặc đổ thì walk tự đứng dậy'],
+  ['hop_stable', 'Nhảy', null, 'Khoảng 1,5 giây'],
+  ['handstand', 'Giữ thăng bằng ngược', null, 'Cầm vịt lộn ngược trước rồi mới bấm, vịt tự giữ tối đa 30 giây']];
 const HIDDEN = ['getup', 'stand_test', 'roller_stand', 'sit_toggle'];      // nằm trong "Đứng dậy" / "Ngồi xuống", hoặc để thử
 const STANDING = ['policy', 'walking'];
 
-export function Action({ st, live }) {
+// Danh sách động tác và cách chạy, dùng chung cho tab Action và ô hành động ở Tổng quan
+export function useActions(st, live) {
   const [names, setNames] = useState(null), [picked, setPicked] = useState('stand');
   const [busy, setBusy] = useState(false), [note, setNote] = useState(null);
   useEffect(() => {
@@ -29,10 +32,11 @@ export function Action({ st, live }) {
     load();
     return () => { dead = true; };
   }, []);
-  const standing = live && STANDING.includes(st?.posture);
+  const standing = live && STANDING.includes(st?.posture), limp = st?.posture === 'limp';
+  useEffect(() => { if (limp || standing) setNote(null); }, [limp, standing]);       // làm xong hoặc đã thả lỏng: lời báo cũ hết đúng
 
   const known = (id) => !names || names.includes(id);
-  const extra = (names || []).filter((n) => !HIDDEN.includes(n) && !SKILLS.some(([id]) => id === n)).map((n) => [n, n, null, 'Động tác thêm vào vịt, chưa có hình']);
+  const extra = (names || []).filter((n) => !HIDDEN.includes(n) && !SKILLS.some(([id]) => id === n)).map((n) => [n, n, null, 'Động tác thêm vào vịt']);
   const items = [...POSES, ...SKILLS.filter(([id]) => known(id)), ...extra].map(([id, name, image, about]) => ({ id, name, image, about }));
   const item = items.find((x) => x.id === picked) || items[0];
   const isPose = (id) => POSES.some(([p]) => p === id);
@@ -57,7 +61,11 @@ export function Action({ st, live }) {
     const says = r.data?.says;
     setNote(r.ok ? { bad: /^(Chưa đứng|Bỏ cuộc)/.test(says || ''), text: x.id === 'stand' ? (says || 'Đã gửi, vịt sắp động đậy') : `Vịt đang làm: ${x.name}` } : { bad: true, text: r.error || 'Vịt không nhận lệnh này' });
   };
+  return { items, item, isPose, refusal, run, busy, note, standing };
+}
 
+export function Action({ st, live }) {
+  const { items, item, isPose, refusal, run, busy, note, standing } = useActions(st, live);
   const img = (x) => (x.image ? html`<img src=${`model/stills/${x.image}.webp`} alt="" />` : html`<span class="ac-noimg"></span>`);
   const card = (x) => html`<button type="button" key=${x.id} class="ac-card" aria-pressed=${x.id === item.id}
     aria-disabled=${busy || !!refusal(x)} onClick=${() => run(x)}>${img(x)}<b>${x.name}</b></button>`;
@@ -72,5 +80,35 @@ export function Action({ st, live }) {
       <h2>Động tác</h2><div class="ac-grid">${items.filter((x) => !isPose(x.id)).map(card)}</div>
       <p class="panel-note">${standing ? 'Vịt đang đứng, sẵn sàng làm động tác.' : 'Động tác chỉ làm được khi vịt đang đứng.'} Bấm vào là vịt làm luôn. Muốn dừng ngay thì bấm Thả lỏng hoặc phím Space.</p>
     </div>
+  </section>`;
+}
+
+// Tổng quan: cùng các động tác, chỉ có chữ. "Giữ thăng bằng ngược" phải cầm vịt trên tay nên chỉ để ở tab Action.
+const QUICK_HIDDEN = ['handstand'];
+export function QuickActions({ st, live }) {
+  const { items, isPose, refusal, run, busy, note, standing } = useActions(st, live);
+  const doing = st?.posture === 'skill';
+  const button = (x) => html`<button type="button" key=${x.id} title=${x.about} aria-disabled=${busy || !!refusal(x)}
+    class=${x.id === 'stand' && live && !standing && !doing ? 'go' : ''} onClick=${() => run(x)}>${x.name}</button>`;
+  // mỏ: robotd giữ độ mở cuối cùng; mỏ chỉ có lực khi vịt đang đứng. Kêu thì mỏ tự há theo tiếng
+  const [beak, setBeak] = useState(false), [said, setSaid] = useState(null);
+  useEffect(() => setSaid(null), [standing]);
+  useEffect(() => { if (!standing && beak) { setBeak(false); link.cmd('mouth', { open: 0 }); } }, [standing, beak]);
+  const toggleBeak = async () => {
+    if (!standing) { setSaid('Vịt chưa đứng nên mỏ chưa có lực'); return; }
+    const r = await link.cmd('mouth', { open: beak ? 0 : 1 });
+    if (r.ok) setBeak(!beak);
+    setSaid(r.ok ? null : r.error || 'Vịt không nhận lệnh');
+  };
+  const quack = async () => {
+    const r = await link.cmd('quack');
+    setSaid(r.ok && r.data?.accepted !== false ? null : r.error || 'Vịt không kêu được: loa đang tắt');
+  };
+  return html`<section class="card qa" aria-label="Hành động">
+    <div class="qa-grid qa-pose">${items.filter((x) => isPose(x.id)).map(button)}</div>
+    <div class="qa-grid">${items.filter((x) => !isPose(x.id) && !QUICK_HIDDEN.includes(x.id)).map(button)}</div>
+    <div class="qa-grid qa-beak"><button type="button" aria-disabled=${!live} onClick=${quack}>Kêu</button>
+      <button type="button" aria-pressed=${beak} aria-disabled=${!standing} onClick=${toggleBeak}>${beak ? 'Khép mỏ' : 'Há mỏ'}</button></div>
+    <p class=${said || note?.bad ? 'bad' : ''} role="status">${said || note?.text || (standing ? 'Bấm là vịt làm luôn.' : doing ? 'Vịt đang làm động tác.' : live ? 'Vịt chưa đứng, bấm Đứng dậy trước.' : 'Chưa có số liệu từ vịt.')}</p>
   </section>`;
 }
