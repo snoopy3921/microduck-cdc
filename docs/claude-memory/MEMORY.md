@@ -1,0 +1,32 @@
+- [Training runs elsewhere](training-elsewhere.md) — full runs on one 5080 in "microduck train"; since 2026-12-22 laptop has training/mjlab for sim-vs-real checks first
+- [Duck card and bus, 2026-12-17](duck-card-and-bus-2026-12-17.md) — new card, Tailscale, our stack unlocked; servo 33 bad even after cable swap (set aside); zeros re-set 12-23 in calibration toml
+- [HD-1910 models only](hd1910-models-only.md) — never the image stock policies (XL330) or roller models; which dirs hold HD-1910 sets
+- [Servo P/D](servo-p5-d10.md) — 12-27 P5/D0/1000 on the duck with walk6y3 9000; user rejects P/D tuning as a fix; torque limit stays 1000 (user)
+- [Getup v4 on the duck](getup-v4-on-duck.md) — 2026-12-22 v4 live as stand_test (unfiltered), user: stands badly; back to sim-vs-real
+- [Sim vs real, 2026-12-22](sim-vs-real-2026-12-22.md) — servos match in air; real falls back at HOME (suspect zeros, feet tilted); leg broke; tools in microduck-cdc-train
+- [Duck sudo](duck-sudo.md) — radxa sudo pass on duck-cb6b; user wants me to run the deploys myself
+- [Walk = Yanke01 velstand](walk-yanke01.md) — 2026-12-23 HF HD-1910 walk+getup in walk slot, P6/D5, limp_fall off; kp_fw must stay 5
+- [Pictures for poses](pictures-for-poses.md) — send a rendered picture of every pose the user must set up for a recording
+- [Stock replica rollback](stock-replica-rollback.md) — 2026-12-23 evening stock replica tried (zeros, IMU, walk) and failed to walk; back to our stack at 20:57 with zeros translated for new EEPROM offsets
+- [VelStand HD-1910 run](velstand-hd1910-run.md) — 12-27 eve walk6r2 on duck + accel_vx 0.8; walk6r3 calm-run training; roulade: user says no DAgger, y4 from y1 with teacher
+- [Sim2real report](sim2real-report.md) — run training/scripts/sim2real_report.py on every checkpoint (7 checks, battery from the recording) before handing it to the user
+- [Duck mass + battery](duck-mass-battery.md) — 822 g with NP-F550 (user), sim mesh np_f970 is F550-sized
+- [Neck servo 30](neck-servo-30.md) — replaced 12-25 20:00 (ID, protection, offset 2005, zero 2263); new one same slowness + 3.5 deg friction band = joint load, not wear
+- [Walk style wish](walk-style-feedback.md) — keep walk5q 8000 gait, just smoother; no hard straight forcing; check knee stance before deploy
+- [Sim limb collision fix](sim-limb-collision.md) — 12-26: thighs/hips/ankles/neck had no collision = face-up mismatch; limb_floor fixes; walk6y2 trains with it
+- [Joint zeros = 2048](joint-zeros-2048.md) — 12-27 eve re-assembly: zeros moved into EEPROM offsets, zero_raw 2048 then tuned (hip pitch 6-8 deg, R roll 3 deg) -> stand dead still; recipe + soft-P HOME alignment
+- [Roulade neck sim2real](roulade-neck-sim2real.md) — 12-28: y9 17998 fixes hesitation in sim (walk-like starts, 100 %); eval bug: spawn_mix curriculum; queued for duck
+- [Duck CPU/NPU clocks](duck-cpu-1100.md) — 12-28 capped 1.1 GHz (89 °C, no fan); 12-29 fan → CPU 1.8 GHz performance, NPU 900; detectd 26 ms a look; check temp first when slow
+- [Voice + Claude brain](voice-claude-brain.md) — 12-28 duck-voice always listening, "vịt ơi" + silence, Haiku 5.5 locked + offline fallback; NPU slower, dropped
+- [Headstand skill](headstand-skill.md) — 12-30 HSB 23749 on the duck (rocking-head training, sim 3/256 falls vs 201), untested; rollback 3d98c660
+- [Boot speed](boot-speed.md) — 12-28 timeline (kernel @12.2 s, robotd ~26 s), silent UART2 idbloader on the SD, aic3104/Studio fixes; U-Boot mmc-first patch ready not applied
+- [duck-web in Rust](duck-web-rust.md) — 12-28 user: our web in Rust, no more Studio; phase 1 built (firmware/duck-web, web/), port 8001; phase 2 camera/ToF/diary/vosk
+- [Camera vs 2.4 GHz Wi-Fi](camera-wifi-interference.md) — 12-28 MIPI errors = Wi-Fi interference, not the cable; duck on Kibot 5G now
+- [walk7h follow run](walk7h-follow-run.md) — 12-29 head-anywhere walk runs + sim results; head stuck because deployment-runtime.json zeroes head ranges; yanke twist clamps
+- [detectd + cut person model](detectd-person-cut.md) — 12-29 Follow on our ISP-self-path detector, YOLO11 cut before DFL (MMSE), 30 Hz, smooth_s (gone 12-29 eve, see follow-kalman); failed install falls back to stock robotd
+- [Follow Kalman rework](follow-kalman.md) — 12-29 eve user's 4 decisions (Kalman, centred, ToF+back, vx 0.3), deployed untested; follow_report.py
+- [Camera full FOV](camera-full-fov.md) — 12-29 whole-FOV live: imx219_cdc binned + our in-process mediad (68 % core/viewer) + rkaiq LSC tables + detectd 4:3; rotate 90 portrait; checkerboard todo
+- [walk7i run](walk7i-run.md) — 12-30 00:24 walk7i + Follow cascade ON the duck, user: Follow "khá ổn", too slow for a running person; get-up check failed in sim (sitting 83 %); rollback hash; head_yaw one-turn-off hazard
+- [Wi-Fi / hotspot switch](wifi-hotspot-switch.md) — 12-30 web Config "Mạng": own 5 GHz hotspot for demos, stays after reboot; each switch restarts the camera once
+- [Re-ID choice](reid-choice.md) — 12-30 02:54 INSTALLED osnet_x0_25: look 3 s -> lock + chirp, wait 5 s; threshold 0.6 unmeasured on real people, user tests 12-31
+- [Beak](beak.md) — 12-30 servo 34 fine, nothing commanded it; now opens with quacks + web buttons, installed, standing test pending
