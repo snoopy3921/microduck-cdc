@@ -4,7 +4,6 @@ description: Servo P/D history; 2026-12-26 01:35 P7/D0/1000 test for face-up fli
 metadata:
   node_type: memory
   type: project
-  originSessionId: ef7998ca-405d-4552-91b3-e9cb9d7632bd
   modified: 2026-12-18T04:45:21.105Z
 ---
 

@@ -4,7 +4,6 @@ description: User wants a rendered picture of the pose every time they must put 
 metadata:
   node_type: memory
   type: feedback
-  originSessionId: acfccd93-9d5d-4182-b71f-7e9acf8a8699
   modified: 2026-12-23T10:31:37.192Z
 ---
 

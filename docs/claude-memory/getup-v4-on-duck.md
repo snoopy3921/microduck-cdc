@@ -4,7 +4,6 @@ description: "2026-12-22 getup v4 (steady_obslag_v4/model_16400) installed on th
 metadata:
   node_type: memory
   type: project
-  originSessionId: acfccd93-9d5d-4182-b71f-7e9acf8a8699
   modified: 2026-12-22T06:12:58.319Z
 ---
 

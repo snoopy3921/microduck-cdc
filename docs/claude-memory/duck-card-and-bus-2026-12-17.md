@@ -4,11 +4,10 @@ description: "Duck re-flashed on 2026-12-17 (new 128 GB card, Tailscale, our sta
 metadata:
   node_type: memory
   type: project
-  originSessionId: ebc62b5d-9ac7-441d-990e-d057c7e9d891
   modified: 2026-12-17T04:48:34.802Z
 ---
 
-On 2026-12-17 the duck (`duck-cb6b`) got a new 128 GB card with the stock microduck-replica 20261104 image (old 58 GB card kept aside, not backed up: it still has `~/follow` and saved wifi). Reach it with `ssh duck-cb6b` over Tailscale (100.106.175.11, set in ~/.ssh/config by the user). Wifi: IOT_LS_NVR (priority 20), Kibot (10). Our robotd, Studio page, stand-up and getup model were installed with `LOCKED=1`, then unlocked the same day; automatic stand-up is still switched off.
+On 2026-12-17 the duck (`duck-cb6b`) got a new 128 GB card with the stock microduck-replica 20261104 image (old 58 GB card kept aside, not backed up: it still has `~/follow` and saved wifi). Reach it with `ssh duck-cb6b` over Tailscale (<tailscale-ip>, set in ~/.ssh/config by the user). Wifi: <wifi-office> (priority 20), <wifi-2.4g> (10). Our robotd, Studio page, stand-up and getup model were installed with `LOCKED=1`, then unlocked the same day; automatic stand-up is still switched off.
 
 Servo bus after re-seating connectors: ~0.7% read dropouts, almost all servo 33 (head_roll); head servos read 0.3-0.8 V lower than legs at idle. On 2026-12-18 the user said the cable was replaced and servo 33 still misbehaves; they chose to set it aside for now.
 

@@ -4,7 +4,6 @@ description: Run microduck-cdc-train/training/scripts/sim2real_report.py on ever
 metadata:
   node_type: memory
   type: feedback
-  originSessionId: acfccd93-9d5d-4182-b71f-7e9acf8a8699
   modified: 2026-12-23T19:23:36.661Z
 ---
 

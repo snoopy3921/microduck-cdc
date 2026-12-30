@@ -4,7 +4,6 @@ description: "2026-12-27 night: what is on the duck, roulade real-vs-sim results
 metadata:
   node_type: memory
   type: project
-  originSessionId: acfccd93-9d5d-4182-b71f-7e9acf8a8699
   modified: 2026-12-27T14:45:40.642Z
 ---
 

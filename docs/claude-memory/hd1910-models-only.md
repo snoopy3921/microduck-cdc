@@ -4,7 +4,6 @@ description: "User wants only HD-1910-trained models with HD-1910 settings on th
 metadata:
   node_type: memory
   type: project
-  originSessionId: ef7998ca-405d-4552-91b3-e9cb9d7632bd
   modified: 2026-12-18T03:36:48.820Z
 ---
 
